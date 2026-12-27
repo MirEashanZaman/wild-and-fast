@@ -3,12 +3,12 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   createBoostPadTexture,
   createCheckeredBannerTexture,
-  createDesertSandTextures,
   createRallyRoadTextures,
   createSandstoneTextures,
 } from './textures';
 import {
   applySubsurfaceScattering,
+  createBlendedDesertTerrainMaterial,
   createPlanarReflector,
   createVolumetricShaftMaterial,
   createWaterCausticsMaterial,
@@ -113,23 +113,26 @@ export function buildDesertTrack(
     const { sample, dist } = getClosestSample(x, z);
     const roadY = sample.point.y;
 
-    const dune =
-      Math.sin(x * 0.017) * Math.cos(z * 0.015) * 5.2 +
-      Math.sin(x * 0.036 + z * 0.029) * 2.2 +
-      Math.cos(x * 0.009 - z * 0.011) * 4.5;
+    // Domain-warped wind-sculpted natural desert dunes (barchan ridges + rolling swells)
+    const warpX = x + Math.sin(z * 0.013) * 18.0;
+    const warpZ = z + Math.cos(x * 0.011) * 16.0;
+    const ridge1 = 1.0 - Math.abs(Math.sin(warpX * 0.018 + warpZ * 0.012));
+    const ridge2 = 1.0 - Math.abs(Math.sin(warpX * 0.032 - warpZ * 0.024 + 1.4));
+    const swell = Math.sin(x * 0.0085 - z * 0.0105) * 4.8;
+    const dune = Math.pow(ridge1, 1.55) * 7.8 + Math.pow(ridge2, 1.4) * 2.9 + swell - 3.6;
 
     const halfRoad = roadWidth * 0.55;
     if (dist <= halfRoad) {
       return roadY;
     }
-    const blend = THREE.MathUtils.smoothstep(dist, halfRoad, halfRoad + 26);
-    const outerRise = Math.max(0, (dist - 140) * 0.08);
+    const blend = THREE.MathUtils.smoothstep(dist, halfRoad, halfRoad + 30);
+    const outerRise = Math.max(0, (dist - 140) * 0.085);
     return THREE.MathUtils.lerp(roadY, roadY + dune + outerRise, blend);
   };
 
-  // 1. Desert Terrain Mesh with Full PBR (Noise + Normal + Roughness + AO) + Rapier Trimesh
+  // 1. Desert Terrain Mesh with 3-Texture Poly Haven PBR Anti-Tiling Shader + Natural Dunes + Rapier Trimesh
   const terrainSize = 720;
-  const terrainSegs = 128;
+  const terrainSegs = 152;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSegs, terrainSegs);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -145,17 +148,7 @@ export function buildDesertTrack(
   terrainGeo.computeVertexNormals();
   ensureAOChannel(terrainGeo);
 
-  const sandPBR = createDesertSandTextures();
-  const terrainMat = new THREE.MeshStandardMaterial({
-    map: sandPBR.map,
-    normalMap: sandPBR.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: sandPBR.roughnessMap,
-    roughness: 1.0,
-    aoMap: sandPBR.aoMap,
-    aoMapIntensity: 0.72,
-    metalness: 0.02,
-  });
+  const terrainMat = createBlendedDesertTerrainMaterial();
 
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
