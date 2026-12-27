@@ -196,6 +196,20 @@ export function RaceHUD({
         </AnimatePresence>
 
         <AnimatePresence>
+          {telemetry.offTrack && (
+            <motion.div
+              initial={{ y: -12, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: -12, opacity: 0 }}
+              className="flex items-center gap-2 rounded-xl border border-amber-400/80 bg-amber-950/90 px-5 py-2 font-display text-lg font-bold tracking-widest text-amber-200 uppercase backdrop-blur-md"
+            >
+              <AlertTriangle className="h-5 w-5 text-amber-400" />
+              Off Track — Resetting in {telemetry.offTrackSeconds}s
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {telemetry.wrongWay && (
             <motion.div
               initial={{ y: -12, opacity: 0 }}
