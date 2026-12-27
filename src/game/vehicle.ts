@@ -65,7 +65,8 @@ export interface CarMeshBundle {
   bodyGroup: THREE.Group;
   wheels: WheelVisual[];
   brakeLights: THREE.MeshStandardMaterial;
-  nitroFlames: THREE.Mesh[];
+  nitroFlames: THREE.Group[];
+  nitroLight: THREE.PointLight;
 }
 
 /**
@@ -165,15 +166,29 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   blR.position.x = -0.62;
   bodyGroup.add(blL, blR);
 
-  // Twin exhausts & HDR nitro flame cones
-  const nitroFlames: THREE.Mesh[] = [];
-  const flameMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#38bdf8').multiplyScalar(2.4),
+  // Twin exhausts & dual-layer animated HDR nitro jet flames + dynamic rear exhaust glow light
+  const nitroFlames: THREE.Group[] = [];
+  const outerFlameMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#38bdf8').multiplyScalar(2.6),
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
-  const flameGeo = new THREE.ConeGeometry(0.14, 0.95, 8);
-  flameGeo.rotateX(-Math.PI / 2);
+  const innerCoreMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#fef3c7').multiplyScalar(3.2),
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const outerGeo = new THREE.ConeGeometry(0.17, 1.35, 10);
+  outerGeo.rotateX(-Math.PI / 2);
+  outerGeo.translate(0, 0, -0.65);
+
+  const innerGeo = new THREE.ConeGeometry(0.085, 0.85, 8);
+  innerGeo.rotateX(-Math.PI / 2);
+  innerGeo.translate(0, 0, -0.4);
 
   for (const side of [-0.42, 0.42]) {
     const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8), chromeMat);
@@ -181,12 +196,17 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     pipe.position.set(side, 0.24, -1.96);
     bodyGroup.add(pipe);
 
-    const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(side, 0.24, -2.52);
-    flame.visible = false;
-    bodyGroup.add(flame);
-    nitroFlames.push(flame);
+    const flameGroup = new THREE.Group();
+    flameGroup.position.set(side, 0.24, -2.1);
+    flameGroup.add(new THREE.Mesh(outerGeo, outerFlameMat), new THREE.Mesh(innerGeo, innerCoreMat));
+    flameGroup.visible = false;
+    bodyGroup.add(flameGroup);
+    nitroFlames.push(flameGroup);
   }
+
+  const nitroLight = new THREE.PointLight('#38bdf8', 0, 9, 2);
+  nitroLight.position.set(0, 0.35, -2.55);
+  bodyGroup.add(nitroLight);
 
   // 4 Detached Wheel Visuals + Visible Animated Coilover & A-Arm Suspension
   const wheels: WheelVisual[] = [];
@@ -338,7 +358,7 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     );
   }
 
-  return { root, bodyGroup, wheels, brakeLights, nitroFlames };
+  return { root, bodyGroup, wheels, brakeLights, nitroFlames, nitroLight };
 }
 
 /** Updates visible coilover shock compression & A-arm angle between chassis anchor and wheel hub */
@@ -624,10 +644,12 @@ export class PlayerVehicle {
     for (const flame of this.meshBundle.nitroFlames) {
       flame.visible = this.isBoosting;
       if (this.isBoosting) {
-        const flicker = 0.8 + Math.random() * 0.55;
-        flame.scale.set(1, 1, flicker);
+        const lenFlicker = 0.78 + Math.random() * 0.65;
+        const radFlicker = 0.88 + Math.random() * 0.28;
+        flame.scale.set(radFlicker, radFlicker, lenFlicker);
       }
     }
+    this.meshBundle.nitroLight.intensity = this.isBoosting ? 5.5 + Math.random() * 2.5 : 0;
   }
 
   public syncVisuals(dt: number) {
