@@ -532,8 +532,8 @@ export class PlayerVehicle {
     const colliderDesc = rapier.ColliderDesc.cuboid(halfW, halfH, halfL)
       .setTranslation(0, 0.32, 0)
       .setMass(this.spec.mass)
-      .setFriction(0.5)
-      .setRestitution(0.08);
+      .setFriction(0.35)
+      .setRestitution(0.24);
     world.createCollider(colliderDesc, this.chassisBody);
 
     this.controller = world.createVehicleController(this.chassisBody);
@@ -701,6 +701,24 @@ export class PlayerVehicle {
       this.chassisBody.applyTorqueImpulse({ x: axis.x * strength, y: axis.y * strength, z: axis.z * strength }, true);
     }
 
+    // Prevent car-to-car collisions from launching or flipping the player vehicle
+    const postVel = this.chassisBody.linvel();
+    if (postVel.y > 5.5) {
+      this.chassisBody.setLinvel({ x: postVel.x, y: 5.5, z: postVel.z }, true);
+    }
+    const postAng = this.chassisBody.angvel();
+    const maxPitchRoll = 1.6;
+    if (Math.abs(postAng.x) > maxPitchRoll || Math.abs(postAng.z) > maxPitchRoll) {
+      this.chassisBody.setAngvel(
+        {
+          x: THREE.MathUtils.clamp(postAng.x, -maxPitchRoll, maxPitchRoll),
+          y: THREE.MathUtils.clamp(postAng.y, -3.2, 3.2),
+          z: THREE.MathUtils.clamp(postAng.z, -maxPitchRoll, maxPitchRoll),
+        },
+        true
+      );
+    }
+
     this.controller.updateVehicle(dt);
 
     let grounded = 0;
@@ -819,12 +837,17 @@ export class PlayerVehicle {
 }
 
 /**
- * Competitive AI Desert Rally Opponent using the same GLB off-road truck models
+ * Physics-backed Competitive AI Desert Rally Opponent:
+ * Uses a real Rapier Dynamic RigidBody with CCD, mass, restitution, and yaw-only rotation
+ * so Player-vs-AI and AI-vs-AI collisions resolve naturally with momentum transfer,
+ * small bounce, zero tunneling at nitro speed, and zero flipping/launching.
  */
 export class AIRacer {
   public id: string;
   public name: string;
   public color: string;
+  public spec: VehicleSpec;
+  public chassisBody: RAPIER.RigidBody;
   public meshBundle: CarMeshBundle;
   public position = new THREE.Vector3();
   public heading = 0;
@@ -843,6 +866,8 @@ export class AIRacer {
 
   constructor(
     scene: THREE.Scene,
+    rapier: typeof RAPIER,
+    world: RAPIER.World,
     track: DesertTrack,
     id: string,
     name: string,
@@ -863,8 +888,8 @@ export class AIRacer {
     this.baseMaxSpeed = baseMaxSpeed;
     this.totalLaps = totalLaps;
 
-    const spec = VEHICLE_SPECS[vehicleId];
-    this.meshBundle = buildCarMesh(spec, overrideGlbUrl ?? color);
+    this.spec = VEHICLE_SPECS[vehicleId];
+    this.meshBundle = buildCarMesh(this.spec, overrideGlbUrl ?? color);
     scene.add(this.meshBundle.root);
 
     const isTruck = vehicleId === 'baja-titan';
@@ -879,84 +904,76 @@ export class AIRacer {
     ];
     for (let i = 0; i < 4; i++) {
       this.meshBundle.wheels[i].pivot.position.copy(offsets[i]);
-      updateSuspensionVisual(this.meshBundle.wheels[i].suspension, offsets[i], spec.suspensionRestLength);
+      updateSuspensionVisual(this.meshBundle.wheels[i].suspension, offsets[i], this.spec.suspensionRestLength);
     }
 
-    this.placeOnSpline(startT);
-  }
-
-  private placeOnSpline(t: number) {
-    const wrappedT = ((t % 1) + 1) % 1;
+    // Spawn real Rapier Dynamic RigidBody with CCD & yaw-only rotation (no flipping/launching!)
+    const wrappedT = ((startT % 1) + 1) % 1;
     const pt = this.track.curve.getPointAt(wrappedT);
     const tan = this.track.curve.getTangentAt(wrappedT).normalize();
     const right = new THREE.Vector3().crossVectors(tan, new THREE.Vector3(0, 1, 0)).normalize();
+    const spawnPos = pt.clone().addScaledVector(right, laneOffset);
+    spawnPos.y = this.track.sampleGroundHeight(spawnPos.x, spawnPos.z) + 0.62;
 
-    this.position.copy(pt).addScaledVector(right, this.laneOffset);
+    const yaw = Math.atan2(tan.x, tan.z);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
 
-    // Resolve horizontal collisions against static obstacles (rocks, mesas, gate posts, palm trunks)
-    const carRadius = 1.45;
-    for (const obs of this.track.obstacles) {
-      const dx = this.position.x - obs.x;
-      const dz = this.position.z - obs.z;
-      const minDist = carRadius + obs.radius;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist && distSq > 0.0001) {
-        const dist = Math.sqrt(distSq);
-        const push = minDist - dist;
-        this.position.x += (dx / dist) * push;
-        this.position.z += (dz / dist) * push;
-        this.speedMs *= 0.85;
-      }
-    }
+    const bodyDesc = rapier.RigidBodyDesc.dynamic()
+      .setTranslation(spawnPos.x, spawnPos.y, spawnPos.z)
+      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+      .setLinearDamping(0.35)
+      .setAngularDamping(3.5)
+      .setCcdEnabled(true)
+      .enabledRotations(false, true, false)
+      .setCanSleep(false);
 
-    this.position.y = this.track.sampleGroundHeight(this.position.x, this.position.z) + 0.56;
-    this.heading = Math.atan2(tan.x, tan.z);
+    this.chassisBody = world.createRigidBody(bodyDesc);
 
-    this.meshBundle.root.position.copy(this.position);
-    this.meshBundle.root.lookAt(
-      this.position.x + tan.x,
-      this.position.y + tan.y * 0.4,
-      this.position.z + tan.z
-    );
+    const halfW = isTruck ? 1.02 : 0.94;
+    const halfH = 0.45;
+    const halfL = isTruck ? 2.22 : 2.06;
+    const colDesc = rapier.ColliderDesc.cuboid(halfW, halfH, halfL)
+      .setTranslation(0, 0.34, 0)
+      .setMass(this.spec.mass)
+      .setFriction(0.28)
+      .setRestitution(0.26);
+    world.createCollider(colDesc, this.chassisBody);
+
+    this.position.copy(spawnPos);
+    this.heading = yaw;
+    this.syncVisuals(0.016, 0);
   }
 
   public getProgress(): number {
     return (this.lap - 1) + this.splineT;
   }
 
-  public update(dt: number, allowDrive: boolean, playerProgress: number, raceTimeMs: number) {
+  /** Applies physics-based steering & drive forces (never teleports position!) before world.step() */
+  public stepPhysics(dt: number, allowDrive: boolean, playerProgress: number, raceTimeMs: number) {
+    const pos = this.chassisBody.translation();
+    this.position.set(pos.x, pos.y, pos.z);
+
+    // Clamp vertical bounce so high-speed car-to-car impacts never launch AI into the air
+    const curVel = this.chassisBody.linvel();
+    const groundY = this.track.sampleGroundHeight(pos.x, pos.z) + 0.58;
+    const heightErr = groundY - pos.y;
+    const clampedVy = THREE.MathUtils.clamp(heightErr * 9.0, -6.0, 3.5);
+
     if (!allowDrive) {
+      this.chassisBody.setLinvel({ x: curVel.x * 0.8, y: clampedVy, z: curVel.z * 0.8 }, true);
+      this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
       this.speedMs = 0;
       return;
     }
 
-    const tNow = this.splineT;
-    const tAhead = (tNow + 0.035) % 1;
-    const tanNow = this.track.curve.getTangentAt(tNow).normalize();
-    const tanAhead = this.track.curve.getTangentAt(tAhead).normalize();
-    const turnSharpness = 1 - Math.max(0, tanNow.dot(tanAhead));
-
-    const diff = playerProgress - this.getProgress();
-    const rubberBand = THREE.MathUtils.clamp(diff * 8, -5, 7);
-
-    const targetSpeed = Math.max(
-      20,
-      (this.baseMaxSpeed + rubberBand) * (1 - turnSharpness * 1.45)
-    );
-
-    const accel = this.speedMs < targetSpeed ? 14 : 20;
-    this.speedMs = THREE.MathUtils.lerp(this.speedMs, targetSpeed, Math.min(1, dt * (accel / 10)));
-
-    const approxTrackLen = this.track.curve.getLength();
-    const deltaT = (this.speedMs * dt) / approxTrackLen;
+    // Track current progress along spline from actual physics body position
+    const closest = this.track.getClosestTrackT(this.position);
     const prevT = this.splineT;
-    this.splineT = (this.splineT + deltaT) % 1;
+    this.splineT = closest.t;
 
-    // Require passing track midpoint before counting a lap wrap (prevents start-grid false lap!)
     if (this.splineT > 0.42 && this.splineT < 0.62) {
       this.hasPassedHalfway = true;
     }
-
     if (this.hasPassedHalfway && prevT > 0.85 && this.splineT < 0.15) {
       this.hasPassedHalfway = false;
       this.lap++;
@@ -966,22 +983,67 @@ export class AIRacer {
       }
     }
 
-    this.placeOnSpline(this.splineT);
+    // Look ahead along the spline for smooth cornering & lane targeting
+    const lookAheadT = (this.splineT + 0.028) % 1;
+    const farAheadT = (this.splineT + 0.055) % 1;
+    const targetPt = this.track.curve.getPointAt(lookAheadT);
+    const tanNow = this.track.curve.getTangentAt(this.splineT).normalize();
+    const tanFar = this.track.curve.getTangentAt(farAheadT).normalize();
+    const right = new THREE.Vector3().crossVectors(tanNow, new THREE.Vector3(0, 1, 0)).normalize();
+    targetPt.addScaledVector(right, this.laneOffset);
 
-    // Spin AI wheels & turn front wheels gently into corners
-    this.wheelSpin += (this.speedMs / 0.46) * dt;
-    const steerHint = THREE.MathUtils.clamp(
-      new THREE.Vector3().crossVectors(tanNow, tanAhead).y * 2.2,
-      -0.35,
-      0.35
+    const turnSharpness = 1 - Math.max(0, tanNow.dot(tanFar));
+    const diff = playerProgress - this.getProgress();
+    const rubberBand = THREE.MathUtils.clamp(diff * 8, -5, 7);
+    const targetSpeed = Math.max(
+      18,
+      (this.baseMaxSpeed + rubberBand) * (1 - turnSharpness * 1.4)
     );
+
+    const toTarget = new THREE.Vector3(targetPt.x - pos.x, 0, targetPt.z - pos.z);
+    const distToTarget = Math.max(0.01, toTarget.length());
+    toTarget.divideScalar(distToTarget);
+
+    // Smoothly steer horizontal velocity via force-like acceleration (preserving Rapier collision impulses!)
+    const desiredVx = toTarget.x * targetSpeed;
+    const desiredVz = toTarget.z * targetSpeed;
+    const blend = Math.min(1, dt * 3.2);
+    const nextVx = THREE.MathUtils.lerp(curVel.x, desiredVx, blend);
+    const nextVz = THREE.MathUtils.lerp(curVel.z, desiredVz, blend);
+    this.chassisBody.setLinvel({ x: nextVx, y: clampedVy, z: nextVz }, true);
+
+    // Align AI yaw smoothly toward travel direction via angular velocity
+    const rot = this.chassisBody.rotation();
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w));
+    const curYaw = Math.atan2(fwd.x, fwd.z);
+    const desiredYaw = Math.atan2(toTarget.x, toTarget.z);
+    let yawErr = desiredYaw - curYaw;
+    while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+    while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+    this.chassisBody.setAngvel({ x: 0, y: THREE.MathUtils.clamp(yawErr * 5.5, -3.5, 3.5), z: 0 }, true);
+
+    this.speedMs = Math.hypot(nextVx, nextVz);
+    this.heading = curYaw;
+  }
+
+  public syncVisuals(dt: number, steerHint?: number) {
+    const pos = this.chassisBody.translation();
+    const rot = this.chassisBody.rotation();
+    this.position.set(pos.x, pos.y, pos.z);
+
+    this.meshBundle.root.position.set(pos.x, pos.y, pos.z);
+    this.meshBundle.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+
+    this.wheelSpin += (this.speedMs / 0.46) * dt;
+    const steer = steerHint ?? THREE.MathUtils.clamp(this.chassisBody.angvel().y * 0.14, -0.35, 0.35);
     for (let i = 0; i < 4; i++) {
       this.meshBundle.wheels[i].spinGroup.rotation.x = this.wheelSpin;
-      if (i < 2) this.meshBundle.wheels[i].pivot.rotation.y = steerHint;
+      if (i < 2) this.meshBundle.wheels[i].pivot.rotation.y = steer;
     }
   }
 
-  public dispose(scene: THREE.Scene) {
+  public dispose(scene: THREE.Scene, world: RAPIER.World) {
     scene.remove(this.meshBundle.root);
+    world.removeRigidBody(this.chassisBody);
   }
 }
