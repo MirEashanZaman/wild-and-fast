@@ -149,6 +149,10 @@ export class DesertAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.42 : 0.22));
     osc.connect(gain);
     gain.connect(this.masterGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + (isGo ? 0.44 : 0.24));
   }
@@ -165,6 +169,10 @@ export class DesertAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
     gain.connect(this.masterGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.2);
   }
@@ -181,6 +189,10 @@ export class DesertAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
     osc.connect(gain);
     gain.connect(this.masterGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.32);
   }
@@ -200,6 +212,10 @@ export class DesertAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
       osc.connect(gain);
       gain.connect(this.masterGain);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(t);
       osc.stop(t + 0.38);
     });
