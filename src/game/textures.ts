@@ -349,16 +349,17 @@ export function createSandstoneTextures(): FullPBRTextureSet {
   };
 }
 
-/** Soft radial contact Ambient Occlusion shadow texture placed under vehicle chassis */
+/** Soft oval contact shadow texture placed directly on the ground under each car */
 export function createContactAOTexture(): THREE.CanvasTexture {
   const size = 256;
   const [canvas, ctx] = makeCanvas(size);
   ctx.clearRect(0, 0, size, size);
 
-  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.14, size / 2, size / 2, size * 0.48);
-  grad.addColorStop(0, 'rgba(10, 5, 2, 0.72)');
-  grad.addColorStop(0.6, 'rgba(16, 8, 3, 0.36)');
-  grad.addColorStop(1, 'rgba(16, 8, 3, 0.0)');
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.16, size / 2, size / 2, size * 0.49);
+  grad.addColorStop(0, 'rgba(12, 6, 2, 0.88)');
+  grad.addColorStop(0.55, 'rgba(18, 9, 3, 0.56)');
+  grad.addColorStop(0.82, 'rgba(22, 11, 4, 0.18)');
+  grad.addColorStop(1, 'rgba(22, 11, 4, 0.0)');
 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
