@@ -106,6 +106,8 @@ export class DesertRacingEngine {
   private camPos = new THREE.Vector3();
   private camTarget = new THREE.Vector3();
   private menuOrbitAngle = 0.7;
+  private cameraShake = 0;
+  private wasAirborne = false;
 
   // Race state
   private countdownTimer = 3.2;
@@ -364,9 +366,11 @@ export class DesertRacingEngine {
     this.sunLight.shadow.radius = preset === 'low' ? 2.0 : preset === 'medium' ? 3.5 : 4.5;
 
     this.bloomPass.enabled = preset !== 'low';
-    this.bloomPass.strength = preset === 'high' ? 0.32 : 0.22;
+    this.bloomPass.strength = preset === 'high' ? 0.30 : 0.22;
     this.motionBlurPass.enabled = preset !== 'low';
     this.colorGradePass.enabled = true;
+    this.colorGradePass.uniforms.uHeatStrength.value =
+      preset === 'low' ? 0.0 : preset === 'medium' ? 0.65 : 1.0;
     this.scene.environmentIntensity = preset === 'low' ? 0.75 : preset === 'medium' ? 0.88 : 1.0;
 
     const w = this.container.clientWidth;
@@ -476,6 +480,7 @@ export class DesertRacingEngine {
     if (this.phase !== 'paused') {
       this.shaderTime += rawDt;
       this.track.updateShaders(this.shaderTime);
+      this.colorGradePass.uniforms.uTime.value = this.shaderTime;
       this.updateSimulation(rawDt);
     }
 
@@ -544,11 +549,28 @@ export class DesertRacingEngine {
             this.player.applyPadBoost();
             this.audio.playBoostPad();
             this.boostPadCooldown = 1.4;
+            this.cameraShake = Math.min(1.0, this.cameraShake + 0.55);
             this.pushEvent('boost', 'TURBO PAD!');
             break;
           }
         }
       }
+
+      // Landing impact & off-road rumble camera shake
+      const isAirborne = this.player.groundedWheels === 0;
+      if (this.wasAirborne && !isAirborne && this.player.speedKmh > 35) {
+        this.cameraShake = Math.min(1.0, this.cameraShake + 0.65);
+      }
+      this.wasAirborne = isAirborne;
+
+      const offroadFactor = closest.distance > this.track.roadWidth * 0.52 ? 1.0 : 0.3;
+      const speedRumble =
+        THREE.MathUtils.clamp((this.player.speedKmh - 85) / 130, 0, 1) * 0.14 * offroadFactor;
+      const boostRumble = this.player.isBoosting ? 0.18 : 0;
+      this.cameraShake = Math.max(
+        Math.max(0, this.cameraShake - dt * 2.8),
+        speedRumble + boostRumble
+      );
 
       // Checkpoint check
       const targetCp = this.track.checkpoints[this.nextCheckpoint];
@@ -730,6 +752,12 @@ export class DesertRacingEngine {
     }
 
     this.camera.position.copy(this.camPos);
+    if (this.cameraShake > 0.005 && this.phase === 'racing') {
+      const amp = this.cameraShake * (this.cameraMode === 'hood' ? 0.12 : 0.24);
+      const t = this.shaderTime * 42;
+      this.camera.position.x += Math.sin(t * 1.13) * amp;
+      this.camera.position.y += Math.cos(t * 1.47) * amp * 0.85;
+    }
     this.camera.lookAt(this.camTarget);
 
     // Dynamic FOV rush with speed & nitro boost
