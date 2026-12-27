@@ -597,7 +597,7 @@ export class PlayerVehicle {
 
   private world: JoltPhysicsWorld;
   private stepListener: JoltTypes.VehicleConstraintStepListener;
-  private collisionTester: JoltTypes.VehicleCollisionTesterCastCylinder;
+  private isDisposed = false;
   private wasBoosting = false;
   private nitroTime = 0;
   private wheelSpinAngles = [0, 0, 0, 0];
@@ -658,8 +658,8 @@ export class PlayerVehicle {
     j.destroy(bodySettings);
     j.destroy(pos);
     j.destroy(rot);
+    // OffsetCenterOfMassShapeSettings owns a Ref to boxShapeSettings, so destroying offsetSettings releases both
     j.destroy(offsetSettings);
-    j.destroy(boxShapeSettings);
     j.destroy(comOffset);
     j.destroy(boxHalf);
 
@@ -779,8 +779,8 @@ export class PlayerVehicle {
     vehicleSettings.mAntiRollBars.push_back(rearBar);
 
     this.constraint = new j.VehicleConstraint(this.body, vehicleSettings);
-    this.collisionTester = new j.VehicleCollisionTesterCastCylinder(LAYER_MOVING, 0.05);
-    this.constraint.SetVehicleCollisionTester(this.collisionTester);
+    const collisionTester = new j.VehicleCollisionTesterCastCylinder(LAYER_MOVING, 0.05);
+    this.constraint.SetVehicleCollisionTester(collisionTester);
     this.controller = j.castObject(this.constraint.GetController(), j.WheeledVehicleController);
 
     world.physicsSystem.AddConstraint(this.constraint);
@@ -1091,14 +1091,15 @@ export class PlayerVehicle {
   }
 
   public dispose(scene: THREE.Scene) {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
     scene.remove(this.meshBundle.root);
     this.meshBundle.dispose();
     const j = this.world.jolt;
     this.world.physicsSystem.RemoveStepListener(this.stepListener);
-    this.world.physicsSystem.RemoveConstraint(this.constraint);
     j.destroy(this.stepListener);
-    j.destroy(this.constraint);
-    this.collisionTester.Release();
+    // RemoveConstraint releases Jolt's Ref<Constraint>, which frees the constraint and its collisionTester
+    this.world.physicsSystem.RemoveConstraint(this.constraint);
     if (this.world.bodyInterface.IsAdded(this.bodyId)) {
       this.world.bodyInterface.RemoveBody(this.bodyId);
     }
@@ -1129,6 +1130,7 @@ export class AIRacer {
   public finishTimeMs: number | null = null;
 
   private world: JoltPhysicsWorld;
+  private isDisposed = false;
   private laneOffset: number;
   private baseMaxSpeed: number;
   private wheelSpin = 0;
@@ -1354,6 +1356,8 @@ export class AIRacer {
   }
 
   public dispose(scene: THREE.Scene) {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
     scene.remove(this.meshBundle.root);
     this.meshBundle.dispose();
     if (this.world.bodyInterface.IsAdded(this.bodyId)) {
