@@ -41,7 +41,7 @@ export class DesertParticleSystem {
 
   private readonly sandColor = new THREE.Color('#ddb484');
   private readonly driftColor = new THREE.Color('#e8c394');
-  private readonly nitroColor = new THREE.Color('#67e8f9');
+  private readonly nitroColor = new THREE.Color('#ff8c32');
 
   // Ambient soft circular sun-lit desert dust motes
   private windMotes: THREE.Points;
@@ -230,15 +230,18 @@ export class DesertParticleSystem {
 
     p.alive = true;
     p.age = 0;
-    p.maxAge = 0.18 + Math.random() * 0.12;
+    p.maxAge = 0.14 + Math.random() * 0.12;
     p.pos.copy(origin);
-    p.vel.copy(backwardDir).multiplyScalar(9 + Math.random() * 6);
-    p.vel.y += (Math.random() - 0.3) * 1.2;
-    p.startSize = 0.65 + Math.random() * 0.35;
-    p.endSize = 1.45;
-    p.baseAlpha = 0.55;
+    p.pos.x += (Math.random() - 0.5) * 0.12;
+    p.pos.y += (Math.random() - 0.5) * 0.1;
+    p.vel.copy(backwardDir).multiplyScalar(11 + Math.random() * 7);
+    p.vel.x += (Math.random() - 0.5) * 1.4;
+    p.vel.y += (Math.random() - 0.25) * 1.1;
+    p.startSize = 0.34 + Math.random() * 0.22;
+    p.endSize = 0.78;
+    p.baseAlpha = 0.62;
     p.rotation = Math.random() * Math.PI * 2;
-    p.rotSpeed = (Math.random() - 0.5) * 4.0;
+    p.rotSpeed = (Math.random() - 0.5) * 5.0;
     p.color.copy(this.nitroColor);
   }
 
