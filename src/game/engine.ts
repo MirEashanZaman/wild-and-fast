@@ -136,6 +136,7 @@ export class DesertRacingEngine {
   private totalDriftScore = 0;
   private boostPadCooldown = 0;
   private eventCounter = 0;
+  private eventTimer = 0;
   private lastEvent: TelemetrySnapshot['lastEvent'] = null;
 
   // Controls
@@ -535,6 +536,7 @@ export class DesertRacingEngine {
 
   private pushEvent(type: NonNullable<TelemetrySnapshot['lastEvent']>['type'], text: string) {
     this.eventCounter++;
+    this.eventTimer = 2.0;
     this.lastEvent = { id: this.eventCounter, type, text };
   }
 
@@ -618,10 +620,18 @@ export class DesertRacingEngine {
     if (this.phase === 'racing') {
       this.raceTimeMs += dt * 1000;
 
-      // Drift scoring
-      if (this.player.isDrifting) {
+      // Auto-clear transient HUD event toasts (e.g. DRIFT +93) after 2 seconds
+      if (this.eventTimer > 0) {
+        this.eventTimer -= dt;
+        if (this.eventTimer <= 0) {
+          this.lastEvent = null;
+        }
+      }
+
+      // Drift scoring: only accumulate while genuinely moving & sliding sideways
+      if (this.player.isDrifting && this.player.speedKmh > 30 && Math.abs(this.player.lateralSpeedMs) > 3.4) {
         this.driftScore += dt * (45 + this.player.speedKmh * 0.9);
-      } else if (this.driftScore > 80) {
+      } else if (this.driftScore > 80 && this.player.speedKmh > 15) {
         const banked = Math.round(this.driftScore);
         this.totalDriftScore += banked;
         this.pushEvent('drift', `DRIFT +${banked}`);
