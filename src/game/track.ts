@@ -422,14 +422,15 @@ export function buildDesertTrack(
   for (const archT of [0.22, 0.44, 0.76]) {
     const pt = curve.getPointAt(archT);
     const tan = curve.getTangentAt(archT).normalize();
-    buildCanyonArch(scene, pt, tan, roadWidth + 5, rockMat);
+    // Wide canyon arch span (half = 20.5m) keeps massive base rocks > 14m clear of centerline (road + car margin!)
+    const archHalf = roadWidth * 0.5 + 12.0; // 20.5m from centerline
+    buildCanyonArch(scene, pt, tan, archHalf, rockMat);
 
-    // Solid cylinder colliders on left/right canyon arch stone bases
+    // Solid cylinder colliders matching left/right canyon arch stone bases
     const right = new THREE.Vector3().crossVectors(tan, up).normalize();
-    const archHalf = (roadWidth + 5) * 0.56;
     for (const side of [-1, 1]) {
       const bp = pt.clone().addScaledVector(right, side * archHalf);
-      addCylinderCollider(bp.x, bp.y + 7.0, bp.z, 7.0, 3.8, 'arch');
+      addCylinderCollider(bp.x, bp.y + 7.0, bp.z, 7.0, 5.2, 'arch');
     }
 
     // Cheap fake additive sun light shaft streaming through each Canyon Arch
@@ -652,6 +653,22 @@ export function buildDesertTrack(
     }
   };
 
+  // Automatic runtime clearance audit: ensure zero rocks/mesas/arches overlap road + 1 car width (12m)
+  const minSafeEdge = roadWidth * 0.5 + 3.5;
+  for (const obs of obstacles) {
+    if (obs.kind === 'gate') continue;
+    const { dist } = getClosestSample(obs.x, obs.z);
+    if (dist - obs.radius < minSafeEdge) {
+      console.warn('[Track Clearance Warning]', obs.kind, {
+        x: obs.x.toFixed(1),
+        z: obs.z.toFixed(1),
+        dist: dist.toFixed(2),
+        radius: obs.radius.toFixed(2),
+        clearance: (dist - obs.radius).toFixed(2),
+      });
+    }
+  }
+
   // Add Track Limits debug ribbon lines (road edge, sandy shoulder, off-track threshold)
   const addTrackLimitLine = (offsetFromCenter: number, colorHex: string) => {
     const pts: THREE.Vector3[] = [];
@@ -830,30 +847,29 @@ function buildCheckpointGate(
   return { gateMesh, ringMat };
 }
 
-/** Sculpted curved natural sandstone canyon arch */
+/** Sculpted curved natural sandstone canyon arch spanning wide clear of road + shoulder */
 function buildCanyonArch(
   scene: THREE.Scene,
   pos: THREE.Vector3,
   tan: THREE.Vector3,
-  span: number,
+  archHalf: number,
   mat: THREE.Material
 ) {
   const group = new THREE.Group();
-  const half = span * 0.56;
-  const segments = 9;
+  const segments = 11;
 
   for (let i = 0; i <= segments; i++) {
     const frac = i / segments;
     const angle = frac * Math.PI; // 0 (right) -> PI (left)
-    const ax = Math.cos(angle) * half;
-    const ay = Math.sin(angle) * 15.2;
+    const ax = Math.cos(angle) * archHalf;
+    const ay = Math.sin(angle) * 19.5;
 
-    // Thicker weathered bases, sculpted tapering rock keystone at top
-    const thickness = 3.2 + Math.pow(Math.abs(frac - 0.5) * 2, 1.4) * 3.1;
-    const segGeo = createSmoothRockGeometry(thickness, 2, 0.18, i * 17 + 3);
+    // Sculpted stone segments sized so base pillars stay >= 14.2m clear of road centerline
+    const thickness = 2.4 + Math.pow(Math.abs(frac - 0.5) * 2, 1.4) * 2.2;
+    const segGeo = createSmoothRockGeometry(thickness, 2, 0.16, i * 17 + 3);
     const seg = new THREE.Mesh(segGeo, mat);
-    seg.position.set(ax, Math.max(2.2, ay), 0);
-    seg.scale.set(1.15, 0.95, 1.35);
+    seg.position.set(ax, Math.max(2.6, ay), 0);
+    seg.scale.set(1.08, 0.96, 1.15);
     seg.castShadow = true;
     seg.receiveShadow = true;
     group.add(seg);
@@ -1275,9 +1291,9 @@ function buildCornerChevrons(
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalL.x, postLocalL.y, 0)));
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalR.x, postLocalR.y, 0)));
 
-    // Low weathered rock barrier berm on the outside of sharp turns (clear of road + 1 car-width margin)
-    if (Math.abs(crossY) >= 0.088) {
-      const barPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 3.2));
+    // Low weathered rock barrier berm ONLY on truly sharp outside turns (clear of road + 1 full car width!)
+    if (Math.abs(crossY) >= 0.115) {
+      const barPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 4.4));
       const yaw = Math.atan2(tanNow.x, tanNow.z);
       const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
       barrierMats.push(
