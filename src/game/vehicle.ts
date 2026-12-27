@@ -367,48 +367,55 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
         }
       });
 
-      // Extract the 4 real GLB wheels centered around their exact axle so they spin & steer cleanly!
-      const wheelNodeMap: [string, number][] = [
-        ['L_Front_Wheel', 0],
-        ['R_Front_Wheel', 1],
-        ['L_Back_Wheel', 2],
-        ['R_Back_Wheel', 3],
-      ];
+      // Extract clean upright wheel geometry BEFORE attaching glbScene to bodyGroup
+      // (prevents root.quaternion or FBX negative-scale mirrored wheel transforms from tilting tyres!)
+      const wheelNames = ['L_Front_Wheel', 'R_Front_Wheel', 'L_Back_Wheel', 'R_Back_Wheel'];
+      const templateWheel = glbScene.getObjectByName('L_Back_Wheel');
+      let cleanWheelTemplate: THREE.Group | null = null;
+
+      if (templateWheel) {
+        templateWheel.updateMatrixWorld(true);
+        const cloned = templateWheel.clone(true);
+        // Apply uniform glbScale directly in local space (zero parent/root rotation!)
+        cloned.position.set(0, 0, 0);
+        cloned.rotation.set(0, 0, 0);
+        cloned.scale.setScalar(scaleFactor * 0.01);
+
+        const wrapper = new THREE.Group();
+        wrapper.add(cloned);
+        wrapper.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(wrapper);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        cloned.position.sub(center);
+
+        // Normalize wheel radius to match Rapier physics spec.wheelRadius
+        const currentRadius = Math.max(0.05, Math.max(size.y, size.z) * 0.5);
+        const radiusAdjust = (spec.wheelRadius * 1.04) / currentRadius;
+        wrapper.scale.setScalar(radiusAdjust);
+        cleanWheelTemplate = wrapper;
+      }
+
+      // Remove all 4 original FBX wheel nodes (which had mirrored/tilted transforms) from glbScene
+      for (const name of wheelNames) {
+        const node = glbScene.getObjectByName(name);
+        if (node) node.parent?.remove(node);
+      }
 
       bodyGroup.add(glbScene);
-      bodyGroup.updateMatrixWorld(true);
 
-      for (const [nodeName, idx] of wheelNodeMap) {
-        const wNode = glbScene.getObjectByName(nodeName);
-        if (wNode) {
-          wNode.updateMatrixWorld(true);
-          const wBox = new THREE.Box3().setFromObject(wNode);
-          const wCenter = wBox.getCenter(new THREE.Vector3());
-
-          // Preserve world scale/rotation when moving wheel into spinGroup centered at (0,0,0)
-          const worldScale = new THREE.Vector3();
-          const worldQuat = new THREE.Quaternion();
-          wNode.getWorldScale(worldScale);
-          wNode.getWorldQuaternion(worldQuat);
-
-          wNode.parent?.remove(wNode);
-          const wrapper = new THREE.Group();
-          wNode.position.set(0, 0, 0);
-          wNode.quaternion.copy(worldQuat);
-          wNode.scale.copy(worldScale);
-          wrapper.add(wNode);
-          wrapper.updateMatrixWorld(true);
-
-          // Center the extracted wheel mesh accurately on the spin axle
-          const centeredBox = new THREE.Box3().setFromObject(wrapper);
-          const offset = centeredBox.getCenter(new THREE.Vector3());
-          wNode.position.sub(offset);
-
+      // Mount 4 perfectly vertical, symmetrical, axle-centered GLB wheels onto our Rapier pivots
+      if (cleanWheelTemplate) {
+        for (let idx = 0; idx < 4; idx++) {
+          const wheelInstance = cleanWheelTemplate.clone(true);
+          // Flip right-side wheels 180 deg around Y so alloy rims face outward on both sides
+          if (idx === 1 || idx === 3) {
+            wheelInstance.rotation.y = Math.PI;
+          }
           const targetSpin = wheels[idx].spinGroup;
           const fb = targetSpin.getObjectByName('fallback-wheel');
           if (fb) targetSpin.remove(fb);
-          targetSpin.add(wrapper);
-          void wCenter;
+          targetSpin.add(wheelInstance);
         }
       }
     })
