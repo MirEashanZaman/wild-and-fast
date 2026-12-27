@@ -171,7 +171,7 @@ export class DesertRacingEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.78;
+    this.renderer.toneMappingExposure = 0.94;
 
     // Ensure canvas always fills container, stays behind UI, and never intercepts UI clicks
     this.container.innerHTML = '';
@@ -207,10 +207,10 @@ export class DesertRacingEngine {
         this.disposeHDRI = loaded.dispose;
         this.scene.background = loaded.background;
         this.scene.backgroundBlurriness = 0.0;
-        this.scene.backgroundIntensity = 0.85;
+        this.scene.backgroundIntensity = 0.95;
         this.scene.environment = loaded.envMap;
         this.scene.environmentIntensity =
-          this.quality === 'low' ? 0.38 : this.quality === 'medium' ? 0.45 : 0.52;
+          this.quality === 'low' ? 0.46 : this.quality === 'medium' ? 0.54 : 0.62;
         this.sunDirection.copy(loaded.sunDirection);
         this.track?.setLightShaftsSunDirection(this.sunDirection);
         if (this.fallbackSkyDome) {
@@ -231,8 +231,8 @@ export class DesertRacingEngine {
       1400
     );
 
-    // Subtle warm sky / desert sand hemisphere fill (kept low so directional shadows pop)
-    const hemi = new THREE.HemisphereLight('#ffdcb0', '#5e381e', 0.16);
+    // Soft warm sky / golden sand hemisphere fill light so shadows stay readable
+    const hemi = new THREE.HemisphereLight('#ffe8c8', '#8c623d', 0.42);
     this.scene.add(hemi);
 
     // Warm Low Golden Sunset Sun with Tight, Crisp Soft Directional Shadows
@@ -433,7 +433,7 @@ export class DesertRacingEngine {
     this.colorGradePass.enabled = preset !== 'low';
     this.colorGradePass.uniforms.uHeatStrength.value =
       preset === 'low' ? 0.0 : preset === 'medium' ? 0.55 : 0.95;
-    this.scene.environmentIntensity = preset === 'low' ? 0.34 : preset === 'medium' ? 0.40 : 0.46;
+    this.scene.environmentIntensity = preset === 'low' ? 0.46 : preset === 'medium' ? 0.54 : 0.62;
 
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
