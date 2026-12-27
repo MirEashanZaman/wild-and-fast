@@ -136,6 +136,12 @@ export function RaceHUD({
           </div>
 
           <div className="pointer-events-auto flex flex-col gap-1.5 sm:flex-row">
+            <div
+              title="Live Frames Per Second"
+              className="hud-panel flex h-10 items-center justify-center rounded-xl px-2.5 font-mono text-[11px] font-bold tracking-wider text-emerald-300"
+            >
+              {telemetry.fps} FPS
+            </div>
             <button
               onClick={onCycleQuality}
               title="Cycle Graphics Quality (Low / Med / High)"
