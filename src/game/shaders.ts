@@ -1,7 +1,72 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 export const DESERT_SUN_DIR = new THREE.Vector3(0.55, 0.34, -0.76).normalize();
+
+/**
+ * Generates a real HDRI Equirectangular Desert Sky + PMREM Environment Map
+ * so all PBR metals, car clearcoats, glass, and sand receive authentic IBL reflections.
+ */
+export function createDesertHDRIEnvironment(renderer: THREE.WebGLRenderer): {
+  envMap: THREE.Texture;
+  dispose: () => void;
+} {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const envScene = new THREE.Scene();
+  const skyGeo = new THREE.SphereGeometry(50, 32, 16);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uSunDir: { value: DESERT_SUN_DIR },
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float y = d.y;
+        // Upper sky: deep cobalt zenith -> apricot mid -> golden horizon
+        vec3 zenith = vec3(0.10, 0.28, 0.56);
+        vec3 midSky = vec3(0.92, 0.52, 0.26);
+        vec3 horizon = vec3(1.15, 0.84, 0.52);
+        // Lower hemisphere: warm bounced Mojave sand ground albedo
+        vec3 ground = vec3(0.48, 0.31, 0.17);
+
+        vec3 col = y >= 0.0
+          ? mix(horizon, mix(midSky, zenith, smoothstep(0.18, 0.82, y)), smoothstep(0.0, 0.35, y))
+          : mix(horizon * 0.72, ground, smoothstep(0.0, 0.4, -y));
+
+        // High-dynamic-range sun disc & Mie scattering corona for crisp specular IBL highlights
+        float sunDot = max(dot(d, uSunDir), 0.0);
+        col += vec3(1.4, 0.88, 0.42) * pow(sunDot, 16.0) * 1.1;
+        col += vec3(8.5, 6.8, 4.4) * smoothstep(0.994, 0.999, sunDot);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  envScene.add(new THREE.Mesh(skyGeo, skyMat));
+
+  const rt = pmrem.fromScene(envScene, 0.03);
+  skyGeo.dispose();
+  skyMat.dispose();
+  pmrem.dispose();
+
+  return {
+    envMap: rt.texture,
+    dispose: () => rt.dispose(),
+  };
+}
 
 /**
  * Subsurface Scattering (SSS) approximation via onBeforeCompile:
@@ -53,7 +118,9 @@ export function applySubsurfaceScattering(
         vec3 sssHalf = normalize(uSunDir + vSssWorldNormal * 0.45);
         float sssBack = pow(clamp(dot(sssViewDir, -sssHalf), 0.0, 1.0), uSssPower);
         float sssWrap = clamp(dot(vSssWorldNormal, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-        gl_FragColor.rgb += uSssColor * (sssBack * 0.85 + sssWrap * 0.22) * uSssIntensity;
+        // Subsurface shadow attenuation: warm translucent glow bleeds into shadowed backfaces
+        float shadowSide = 1.0 - smoothstep(-0.2, 0.45, dot(vSssWorldNormal, uSunDir));
+        gl_FragColor.rgb += uSssColor * (sssBack * (0.65 + shadowSide * 0.65) + sssWrap * 0.22) * uSssIntensity;
         #include <dithering_fragment>`
       );
   };
@@ -273,4 +340,108 @@ export function ensureAOChannel(geo: THREE.BufferGeometry) {
   if (!geo.attributes.uv1 && geo.attributes.uv) {
     geo.setAttribute('uv1', geo.attributes.uv);
   }
+}
+
+/**
+ * Velocity-Driven Radial Motion Blur ShaderPass:
+ * Streaks peripheral scenery smoothly at high speed / nitro while keeping the center car razor-sharp.
+ */
+export function createMotionBlurPass(): ShaderPass {
+  return new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      uStrength: { value: 0.0 },
+      uCenter: { value: new THREE.Vector2(0.5, 0.46) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform float uStrength;
+      uniform vec2 uCenter;
+      varying vec2 vUv;
+
+      void main() {
+        if (uStrength <= 0.0005) {
+          gl_FragColor = texture2D(tDiffuse, vUv);
+          return;
+        }
+        vec2 dir = vUv - uCenter;
+        float dist = length(dir);
+        // Protect center focal area (the player car) while streaking outer edges
+        float mask = smoothstep(0.16, 0.72, dist);
+        vec2 stepVec = dir * uStrength * mask * 0.045;
+
+        vec4 acc = vec4(0.0);
+        const int SAMPLES = 8;
+        for (int i = 0; i < SAMPLES; i++) {
+          float t = float(i) / float(SAMPLES - 1);
+          acc += texture2D(tDiffuse, vUv - stepVec * t);
+        }
+        gl_FragColor = acc / float(SAMPLES);
+      }
+    `,
+  });
+}
+
+/**
+ * Cinematic Desert Color Grading ShaderPass:
+ * Golden-amber highlight / deep desert-shadow split-toning, S-curve contrast,
+ * subtle saturation lift, and cinematic edge vignette.
+ */
+export function createColorGradePass(): ShaderPass {
+  return new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      uExposure: { value: 1.02 },
+      uContrast: { value: 1.08 },
+      uSaturation: { value: 1.14 },
+      uVignette: { value: 0.28 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform float uExposure;
+      uniform float uContrast;
+      uniform float uSaturation;
+      uniform float uVignette;
+      varying vec2 vUv;
+
+      void main() {
+        vec4 tex = texture2D(tDiffuse, vUv);
+        vec3 col = tex.rgb * uExposure;
+
+        // Split-tone desert grade: cool slate-indigo shadows, warm golden-amber highlights
+        float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        vec3 shadowTint = vec3(0.94, 0.97, 1.05);
+        vec3 highlightTint = vec3(1.06, 1.01, 0.93);
+        col *= mix(shadowTint, highlightTint, smoothstep(0.15, 0.85, luma));
+
+        // Saturation lift
+        vec3 gray = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
+        col = mix(gray, col, uSaturation);
+
+        // Gentle filmic S-curve contrast
+        col = (col - 0.5) * uContrast + 0.5;
+
+        // Cinematic lens vignette
+        float d = length(vUv - 0.5);
+        float vig = 1.0 - smoothstep(0.42, 0.92, d) * uVignette;
+        col *= vig;
+
+        gl_FragColor = vec4(max(col, 0.0), tex.a);
+      }
+    `,
+  });
 }
