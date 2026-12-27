@@ -51,6 +51,7 @@ export function App() {
   const engineRef = useRef<DesertRacingEngine | null>(null);
 
   const [ready, setReady] = useState(false);
+  const [initError, setInitError] = useState<string | null>(null);
   const [minimapPoints, setMinimapPoints] = useState<MinimapPoint[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [bestTimes, setBestTimes] = useState<BestTimeEntry[]>(() => loadBestTimes());
@@ -70,12 +71,20 @@ export function App() {
     });
     engineRef.current = engine;
 
-    engine.init().then((points) => {
-      if (!cancelled) {
-        setMinimapPoints(points);
-        setReady(true);
-      }
-    });
+    engine
+      .init()
+      .then((points) => {
+        if (!cancelled) {
+          setMinimapPoints(points);
+          setReady(true);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.error('Engine init failed:', err);
+          setInitError(err instanceof Error ? err.message : String(err));
+        }
+      });
 
     return () => {
       cancelled = true;
@@ -115,14 +124,23 @@ export function App() {
 
       {/* Initial WASM / World Loading Curtain */}
       {!ready && (
-        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#120c08]">
+        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#120c08] p-6 text-center">
           <div className="font-display text-3xl font-bold tracking-wider text-amber-400">
             WILD &amp; FAST
           </div>
-          <div className="mt-3 h-1 w-48 overflow-hidden rounded-full bg-white/10">
-            <div className="hud-accent-stripe h-full w-2/3 animate-pulse rounded-full" />
-          </div>
-          <p className="mt-2 text-xs text-amber-100/60">Initializing Rapier 3D Physics &amp; Mojave Circuit...</p>
+          {initError ? (
+            <div className="mt-4 max-w-md rounded-xl border border-red-500/50 bg-red-950/70 p-4 text-xs text-red-200">
+              <div className="font-bold uppercase">Startup Error</div>
+              <p className="mt-1 font-mono break-all">{initError}</p>
+            </div>
+          ) : (
+            <>
+              <div className="mt-3 h-1 w-48 overflow-hidden rounded-full bg-white/10">
+                <div className="hud-accent-stripe h-full w-2/3 animate-pulse rounded-full" />
+              </div>
+              <p className="mt-2 text-xs text-amber-100/60">Initializing Rapier 3D Physics &amp; Mojave Circuit...</p>
+            </>
+          )}
         </div>
       )}
 
