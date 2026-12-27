@@ -30,11 +30,21 @@ export interface BoostPadData {
   radius: number;
 }
 
+export interface ObstacleCollider {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  halfHeight: number;
+  kind: 'rock' | 'mesa' | 'gate' | 'palm' | 'arch';
+}
+
 export interface DesertTrack {
   curve: THREE.CatmullRomCurve3;
   roadWidth: number;
   checkpoints: CheckpointData[];
   boostPads: BoostPadData[];
+  obstacles: ObstacleCollider[];
   minimapPoints: MinimapPoint[];
   startPosition: THREE.Vector3;
   startTangent: THREE.Vector3;
@@ -48,6 +58,7 @@ export interface DesertTrack {
   setActiveCheckpoint: (idx: number) => void;
   setLightShaftsSunDirection: (sunDir: THREE.Vector3) => void;
   setLightShaftsVisible: (visible: boolean) => void;
+  toggleDebugOverlay: () => boolean;
   updateShaders: (timeSec: number) => void;
 }
 
@@ -220,12 +231,91 @@ export function buildDesertTrack(
   roadMesh.renderOrder = 0;
   scene.add(roadMesh);
 
-  // 3. Start / Finish Gantry Arch (Emissive accent bar triggers Bloom!)
+  // Static primitive Rapier colliders + AI obstacle list + toggleable debug wireframe group (zero FPS cost when hidden)
+  const obstacles: ObstacleCollider[] = [];
+  const debugGroup = new THREE.Group();
+  debugGroup.visible = false;
+  scene.add(debugGroup);
+
+  const debugMatRock = new THREE.MeshBasicMaterial({ color: '#ef4444', wireframe: true });
+  const debugMatGate = new THREE.MeshBasicMaterial({ color: '#38bdf8', wireframe: true });
+  const debugMatPalm = new THREE.MeshBasicMaterial({ color: '#22c55e', wireframe: true });
+  const debugMatMesa = new THREE.MeshBasicMaterial({ color: '#f59e0b', wireframe: true });
+
+  const addCylinderCollider = (
+    x: number,
+    y: number,
+    z: number,
+    halfHeight: number,
+    radius: number,
+    kind: ObstacleCollider['kind']
+  ) => {
+    const desc = rapier.ColliderDesc.cylinder(halfHeight, radius)
+      .setTranslation(x, y, z)
+      .setFriction(0.45)
+      .setRestitution(0.22);
+    world.createCollider(desc);
+    obstacles.push({ x, y, z, radius, halfHeight, kind });
+
+    const mat = kind === 'palm' ? debugMatPalm : kind === 'gate' ? debugMatGate : debugMatMesa;
+    const dbg = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, halfHeight * 2, 10), mat);
+    dbg.position.set(x, y, z);
+    debugGroup.add(dbg);
+  };
+
+  const addBallCollider = (x: number, y: number, z: number, radius: number) => {
+    const desc = rapier.ColliderDesc.ball(radius)
+      .setTranslation(x, y, z)
+      .setFriction(0.5)
+      .setRestitution(0.2);
+    world.createCollider(desc);
+    obstacles.push({ x, y, z, radius, halfHeight: radius, kind: 'rock' });
+
+    const dbg = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), debugMatRock);
+    dbg.position.set(x, y, z);
+    debugGroup.add(dbg);
+  };
+
+  const addBoxCollider = (
+    x: number,
+    y: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    yawRad: number,
+    kind: ObstacleCollider['kind']
+  ) => {
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
+    const desc = rapier.ColliderDesc.cuboid(hx, hy, hz)
+      .setTranslation(x, y, z)
+      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+      .setFriction(0.45)
+      .setRestitution(0.25);
+    world.createCollider(desc);
+    obstacles.push({ x, y, z, radius: Math.max(hx, hz), halfHeight: hy, kind });
+
+    const dbg = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2), debugMatGate);
+    dbg.position.set(x, y, z);
+    dbg.quaternion.copy(q);
+    debugGroup.add(dbg);
+  };
+
+  // 3. Start / Finish Gantry Arch + Pillar Colliders
   const startPos = curve.getPointAt(0);
   const startTan = curve.getTangentAt(0).normalize();
   buildStartGantry(scene, startPos, startTan, roadWidth);
+  {
+    const right = new THREE.Vector3().crossVectors(startTan, up).normalize();
+    const yaw = Math.atan2(startTan.x, startTan.z);
+    const halfW = roadWidth * 0.58;
+    for (const side of [-1, 1]) {
+      const p = startPos.clone().addScaledVector(right, side * halfW);
+      addBoxCollider(p.x, p.y + 4.5, p.z, 0.55, 4.5, 0.55, yaw, 'gate');
+    }
+  }
 
-  // 4. Proper Motorsport Rally Checkpoint Gates (12 around the loop)
+  // 4. Proper Motorsport Rally Checkpoint Gates (12 around the loop) + Post Colliders
   const totalCheckpoints = 12;
   const checkpoints: CheckpointData[] = [];
   for (let i = 0; i < totalCheckpoints; i++) {
@@ -234,6 +324,15 @@ export function buildDesertTrack(
     const tan = curve.getTangentAt(t).normalize();
     const { gateMesh, ringMat } = buildCheckpointGate(pt, tan, roadWidth, i);
     scene.add(gateMesh);
+    if (i !== 0) {
+      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+      const yaw = Math.atan2(tan.x, tan.z);
+      const halfW = roadWidth * 0.57;
+      for (const side of [-1, 1]) {
+        const p = pt.clone().addScaledVector(right, side * halfW);
+        addBoxCollider(p.x, p.y + 3.6, p.z, 0.62, 3.6, 0.82, yaw, 'gate');
+      }
+    }
     checkpoints.push({
       index: i,
       position: pt.clone(),
@@ -324,6 +423,14 @@ export function buildDesertTrack(
     const tan = curve.getTangentAt(archT).normalize();
     buildCanyonArch(scene, pt, tan, roadWidth + 5, rockMat);
 
+    // Solid cylinder colliders on left/right canyon arch stone bases
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const archHalf = (roadWidth + 5) * 0.56;
+    for (const side of [-1, 1]) {
+      const bp = pt.clone().addScaledVector(right, side * archHalf);
+      addCylinderCollider(bp.x, bp.y + 7.0, bp.z, 7.0, 3.8, 'arch');
+    }
+
     // Cheap fake additive sun light shaft streaming through each Canyon Arch
     const shaft = new THREE.Mesh(shaftGeo, volumetricMat);
     shaft.position.set(pt.x, pt.y + 18, pt.z);
@@ -363,10 +470,15 @@ export function buildDesertTrack(
     const mesa = createMesa(radius, height, rockMat, seededRand);
     mesa.position.set(mx, my - 2.5, mz);
     scene.add(mesa);
+    // Solid cylinder collider matching mesa cliff base
+    addCylinderCollider(mx, my + height * 0.4, mz, height * 0.48, radius * 0.92, 'mesa');
   }
 
-  // 7. Lightweight Desert Oasis (HDRI IBL water reflection — no planar reflector or water caustics)
-  buildDesertOasis(scene, 148, 62, sampleGroundHeight(148, 62));
+  // 7. Lightweight Desert Oasis + Solid Palm Trunk Colliders
+  const palmPositions = buildDesertOasis(scene, 148, 62, sampleGroundHeight(148, 62));
+  for (const p of palmPositions) {
+    addCylinderCollider(p.x, p.y + 4.5, p.z, 4.5, 0.46, 'palm');
+  }
 
   // Roadside Rally Pennant Flags & Dakar Corner Chevron Boards (Instanced for 60 FPS!)
   buildRoadsideDetails(scene, curve, roadWidth);
@@ -411,11 +523,20 @@ export function buildDesertTrack(
       }
     } else {
       const s = 1.1 + seededRand() * 3.4;
+      const sx = s * (1.15 + seededRand() * 0.3);
+      const sy = s * (0.55 + seededRand() * 0.35);
+      const sz = s * (0.95 + seededRand() * 0.25);
       dummy.position.set(rx, ry + s * 0.16, rz);
       dummy.rotation.set(seededRand() * 0.5, seededRand() * Math.PI * 2, seededRand() * 0.5);
-      dummy.scale.set(s * (1.15 + seededRand() * 0.3), s * (0.55 + seededRand() * 0.35), s * (0.95 + seededRand() * 0.25));
+      dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       boulderMatrices.push(dummy.matrix.clone());
+
+      // Solid sphere collider for medium/large boulders (small pebbles < 1.5 stay non-solid)
+      if (s >= 1.5) {
+        const colRadius = Math.max(sx, sz) * 0.72;
+        addBallCollider(rx, ry + sy * 0.45, rz, colRadius);
+      }
     }
   }
 
@@ -497,6 +618,34 @@ export function buildDesertTrack(
     }
   };
 
+  // Add Track Limits debug ribbon lines (road edge, sandy shoulder, off-track threshold)
+  const addTrackLimitLine = (offsetFromCenter: number, colorHex: string) => {
+    const pts: THREE.Vector3[] = [];
+    const segs = 140;
+    for (let i = 0; i <= segs; i++) {
+      const t = (i % segs) / segs;
+      const pt = curve.getPointAt(t);
+      const tan = curve.getTangentAt(t).normalize();
+      const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+      const p = pt.clone().addScaledVector(right, offsetFromCenter);
+      p.y = sampleGroundHeight(p.x, p.z) + 0.45;
+      pts.push(p);
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({ color: colorHex });
+    debugGroup.add(new THREE.Line(geo, mat));
+  };
+  for (const side of [-1, 1]) {
+    addTrackLimitLine(side * (roadWidth * 0.5), '#facc15');       // Road edge
+    addTrackLimitLine(side * (roadWidth * 0.5 + 8), '#f97316');   // Sandy shoulder
+    addTrackLimitLine(side * (roadWidth * 0.5 + 18), '#ef4444');  // Off-track limit
+  }
+
+  const toggleDebugOverlay = () => {
+    debugGroup.visible = !debugGroup.visible;
+    return debugGroup.visible;
+  };
+
   const updateShaders = (timeSec: number) => {
     volumetricMat.uniforms.uTime.value = timeSec;
   };
@@ -506,6 +655,7 @@ export function buildDesertTrack(
     roadWidth,
     checkpoints,
     boostPads,
+    obstacles,
     minimapPoints,
     startPosition: startPos.clone(),
     startTangent: startTan.clone(),
@@ -514,6 +664,7 @@ export function buildDesertTrack(
     setActiveCheckpoint,
     setLightShaftsSunDirection,
     setLightShaftsVisible,
+    toggleDebugOverlay,
     updateShaders,
   };
 }
@@ -796,7 +947,7 @@ function createSaguaroCactus(mat: THREE.Material, scale: number, rand: () => num
   return g;
 }
 
-function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
+function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number): THREE.Vector3[] {
   // Lightweight PBR oasis water using HDRI sky IBL reflections
   const waterGeo = new THREE.CircleGeometry(15.2, 32);
   waterGeo.rotateX(-Math.PI / 2);
@@ -814,6 +965,7 @@ function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
   // Load textured CC0 Quaternius palm trees and render them as 2 InstancedMeshes (2 draw calls total!)
   const palmTransformsA: THREE.Matrix4[] = [];
   const palmTransformsB: THREE.Matrix4[] = [];
+  const palmPositions: THREE.Vector3[] = [];
   const dummy = new THREE.Object3D();
 
   const totalPalms = 12;
@@ -824,6 +976,7 @@ function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
     const pz = z + Math.sin(angle) * dist;
     const scale = 0.85 + (i % 3) * 0.18;
 
+    palmPositions.push(new THREE.Vector3(px, y, pz));
     dummy.position.set(px, y - 0.15, pz);
     dummy.rotation.set(0, angle + i * 1.1, 0);
     dummy.scale.setScalar(scale);
@@ -874,6 +1027,8 @@ function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
     .catch(() => {
       // Gracefully skip if palm GLB unavailable
     });
+
+  return palmPositions;
 }
 
 /** Instanced Dakar/Baja vertical feather rally flags (3 draw calls total, replaces flat square signs) */
