@@ -400,6 +400,54 @@ export function createCheckeredBannerTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Motorsport Checkpoint Arch Banner Texture ("CHECKPOINT 01" etc.) */
+export function createCheckpointBannerTexture(index: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512);
+  canvas.height = 96;
+
+  ctx.fillStyle = '#1a120d';
+  ctx.fillRect(0, 0, 512, 96);
+
+  // Diagonal hazard chevrons on left & right ends
+  ctx.fillStyle = '#f59e0b';
+  for (let i = -2; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * 18, 96);
+    ctx.lineTo(i * 18 + 10, 96);
+    ctx.lineTo(i * 18 + 34, 0);
+    ctx.lineTo(i * 18 + 24, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    const rx = 420 + i * 18;
+    ctx.beginPath();
+    ctx.moveTo(rx, 96);
+    ctx.lineTo(rx + 10, 96);
+    ctx.lineTo(rx + 34, 0);
+    ctx.lineTo(rx + 24, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Dark center nameplate with amber accent rules
+  ctx.fillStyle = '#140e0a';
+  ctx.fillRect(92, 6, 328, 84);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(92, 6, 328, 5);
+  ctx.fillRect(92, 85, 328, 5);
+
+  ctx.fillStyle = '#fffbeb';
+  ctx.font = 'bold 34px "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`CHECKPOINT ${String(index).padStart(2, '0')}`, 256, 50);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
 /** Glowing chevron boost pad texture */
 export function createBoostPadTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256);
