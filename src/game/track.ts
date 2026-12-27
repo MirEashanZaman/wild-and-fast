@@ -368,36 +368,41 @@ export function buildDesertTrack(
     debugGroup.add(dbg);
   };
 
-  // 3. Start / Finish Gantry Arch + Pillar Colliders
+  // 3. Start / Finish Gantry Arch + Pillar Colliders (wider than road + full shoulder)
   const startPos = curve.getPointAt(0);
   const startTan = curve.getTangentAt(0).normalize();
-  buildStartGantry(scene, startPos, startTan, roadWidth);
+  const startLimits = getTrackLimitsAt(0);
+  const startPostHalfW = 0.55;
+  const startGateHalfW = startLimits.offTrackRadius + startPostHalfW + 0.95;
+  buildStartGantry(scene, startPos, startTan, startGateHalfW);
   {
     const right = new THREE.Vector3().crossVectors(startTan, up).normalize();
     const yaw = Math.atan2(startTan.x, startTan.z);
-    const halfW = roadWidth * 0.58;
     for (const side of [-1, 1]) {
-      const p = startPos.clone().addScaledVector(right, side * halfW);
-      addBoxCollider(p.x, p.y + 4.5, p.z, 0.55, 4.5, 0.55, yaw, 'gate');
+      const p = startPos.clone().addScaledVector(right, side * startGateHalfW);
+      addBoxCollider(p.x, p.y + 4.5, p.z, startPostHalfW, 4.5, startPostHalfW, yaw, 'gate');
     }
   }
 
-  // 4. Proper Motorsport Rally Checkpoint Gates (12 around the loop) + Post Colliders
+  // 4. Proper Motorsport Rally Checkpoint Gates (12 around the loop) + Wide Post Colliders
   const totalCheckpoints = 12;
   const checkpoints: CheckpointData[] = [];
   for (let i = 0; i < totalCheckpoints; i++) {
     const t = i / totalCheckpoints;
     const pt = curve.getPointAt(t);
     const tan = curve.getTangentAt(t).normalize();
-    const { gateMesh, ringMat } = buildCheckpointGate(pt, tan, roadWidth, i);
+    const cpLimits = getTrackLimitsAt(t);
+    const postHalfW = 0.62;
+    // Every gate spans wider than road + shoulder (including extra sharp-corner shoulder!)
+    const gateHalfW = cpLimits.offTrackRadius + postHalfW + 0.95;
+    const { gateMesh, ringMat } = buildCheckpointGate(pt, tan, gateHalfW, i);
     scene.add(gateMesh);
     if (i !== 0) {
       const right = new THREE.Vector3().crossVectors(tan, up).normalize();
       const yaw = Math.atan2(tan.x, tan.z);
-      const halfW = roadWidth * 0.57;
       for (const side of [-1, 1]) {
-        const p = pt.clone().addScaledVector(right, side * halfW);
-        addBoxCollider(p.x, p.y + 3.6, p.z, 0.62, 3.6, 0.82, yaw, 'gate');
+        const p = pt.clone().addScaledVector(right, side * gateHalfW);
+        addBoxCollider(p.x, p.y + 3.6, p.z, postHalfW, 3.6, 0.82, yaw, 'gate');
       }
     }
     checkpoints.push({
@@ -813,10 +818,9 @@ function buildStartGantry(
   scene: THREE.Scene,
   pos: THREE.Vector3,
   tan: THREE.Vector3,
-  roadWidth: number
+  halfW: number
 ) {
   const group = new THREE.Group();
-  const halfW = roadWidth * 0.58;
   const pillarMat = new THREE.MeshStandardMaterial({ color: '#27272a', metalness: 0.6, roughness: 0.35 });
   const accentMat = new THREE.MeshStandardMaterial({
     color: '#f59e0b',
@@ -851,15 +855,14 @@ function buildStartGantry(
   scene.add(group);
 }
 
-/** Proper Motorsport Truss Rally Checkpoint Gate (replaces plain black poles) */
+/** Proper Motorsport Truss Rally Checkpoint Gate (wider than road + shoulder) */
 function buildCheckpointGate(
   pos: THREE.Vector3,
   tan: THREE.Vector3,
-  roadWidth: number,
+  halfW: number,
   index: number
 ) {
   const gateMesh = new THREE.Group();
-  const halfW = roadWidth * 0.57;
 
   const trussMat = new THREE.MeshStandardMaterial({
     color: '#d4d4d8',
