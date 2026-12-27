@@ -16,6 +16,53 @@ import {
 } from './shaders';
 import type { MinimapPoint } from './types';
 
+export interface TrackLimitsConfig {
+  /** Reference car width in meters (used to express shoulder margins in car widths) */
+  carWidthMeters: number;
+  /** Allowed shoulder width past each road edge on straights, in car widths (no warning/reset) */
+  shoulderCarWidths: number;
+  /** Extra shoulder width added on sharp corners, in car widths */
+  sharpCornerExtraCarWidths: number;
+  /** Spline curvature (|tan0 x tan1|) where extra corner allowance begins */
+  cornerCurvatureStart: number;
+  /** Spline curvature (|tan0 x tan1|) where full extra corner allowance applies */
+  cornerCurvatureFull: number;
+  /** Slight slowdown drag inside the allowed shoulder zone (1/s) */
+  shoulderDrag: number;
+  /** Stronger slowdown drag beyond the allowed shoulder in deep sand (1/s) */
+  offTrackDrag: number;
+  /** Countdown seconds before resetting when beyond the allowed shoulder */
+  offTrackResetSeconds: number;
+  /** Extra buffer (meters) beyond the allowed shoulder kept completely clear of rocks/barriers */
+  rockClearanceBufferMeters: number;
+}
+
+/** Single tunable configuration for track limits, corner shoulder allowance, slowdown & rock clearance */
+export const TRACK_LIMITS_CONFIG: TrackLimitsConfig = {
+  carWidthMeters: 2.4,
+  shoulderCarWidths: 1.5,
+  sharpCornerExtraCarWidths: 1.0,
+  cornerCurvatureStart: 0.30,
+  cornerCurvatureFull: 0.62,
+  shoulderDrag: 0.28,
+  offTrackDrag: 1.15,
+  offTrackResetSeconds: 3.0,
+  rockClearanceBufferMeters: 1.5,
+};
+
+export interface TrackLimitMetrics {
+  /** Distance from road centerline to the painted road edge */
+  roadHalfWidth: number;
+  /** Allowed shoulder width past the road edge at this spline position (widens on sharp corners) */
+  shoulderWidth: number;
+  /** Distance from road centerline where "Off track" warning & countdown begin */
+  offTrackRadius: number;
+  /** Minimum inner-edge distance from centerline for all rocks, barriers, arches & mesas */
+  rockClearanceRadius: number;
+  /** Normalized corner sharpness in [0, 1] */
+  cornerFactor: number;
+}
+
 export interface CheckpointData {
   index: number;
   position: THREE.Vector3;
@@ -43,6 +90,7 @@ export interface ObstacleCollider {
 export interface DesertTrack {
   curve: THREE.CatmullRomCurve3;
   roadWidth: number;
+  limitsConfig: TrackLimitsConfig;
   checkpoints: CheckpointData[];
   boostPads: BoostPadData[];
   obstacles: ObstacleCollider[];
@@ -50,11 +98,13 @@ export interface DesertTrack {
   startPosition: THREE.Vector3;
   startTangent: THREE.Vector3;
   sampleGroundHeight: (x: number, z: number) => number;
+  getTrackLimitsAt: (t: number) => TrackLimitMetrics;
   getClosestTrackT: (pos: THREE.Vector3) => {
     t: number;
     distance: number;
     tangent: THREE.Vector3;
     point: THREE.Vector3;
+    limits: TrackLimitMetrics;
   };
   setActiveCheckpoint: (idx: number) => void;
   setLightShaftsSunDirection: (sunDir: THREE.Vector3) => void;
@@ -95,15 +145,57 @@ export function buildDesertTrack(
   const curve = new THREE.CatmullRomCurve3(controlPoints, true, 'catmullrom', 0.48);
 
   const sampleCount = 360;
-  const curveSamples: { point: THREE.Vector3; tangent: THREE.Vector3; t: number }[] = [];
+  const curveSamples: {
+    point: THREE.Vector3;
+    tangent: THREE.Vector3;
+    t: number;
+    limits: TrackLimitMetrics;
+  }[] = [];
+
+  const roadHalfWidth = roadWidth * 0.5;
+  const baseShoulder = TRACK_LIMITS_CONFIG.shoulderCarWidths * TRACK_LIMITS_CONFIG.carWidthMeters;
+  const extraCornerShoulder =
+    TRACK_LIMITS_CONFIG.sharpCornerExtraCarWidths * TRACK_LIMITS_CONFIG.carWidthMeters;
+  const maxShoulder = baseShoulder + extraCornerShoulder;
+
+  const computeLimitsAtT = (t: number): TrackLimitMetrics => {
+    const wrappedT = ((t % 1) + 1) % 1;
+    const tPrev = (wrappedT - 0.015 + 1) % 1;
+    const tNext = (wrappedT + 0.015) % 1;
+    const tanPrev = curve.getTangentAt(tPrev).normalize();
+    const tanNext = curve.getTangentAt(tNext).normalize();
+    const curvature = Math.abs(tanPrev.x * tanNext.z - tanPrev.z * tanNext.x);
+    const cornerFactor = THREE.MathUtils.smoothstep(
+      curvature,
+      TRACK_LIMITS_CONFIG.cornerCurvatureStart,
+      TRACK_LIMITS_CONFIG.cornerCurvatureFull
+    );
+    const shoulderWidth = baseShoulder + extraCornerShoulder * cornerFactor;
+    const offTrackRadius = roadHalfWidth + shoulderWidth;
+    const rockClearanceRadius = offTrackRadius + TRACK_LIMITS_CONFIG.rockClearanceBufferMeters;
+    return {
+      roadHalfWidth,
+      shoulderWidth,
+      offTrackRadius,
+      rockClearanceRadius,
+      cornerFactor,
+    };
+  };
+
   for (let i = 0; i < sampleCount; i++) {
     const t = i / sampleCount;
     curveSamples.push({
       point: curve.getPointAt(t),
       tangent: curve.getTangentAt(t).normalize(),
       t,
+      limits: computeLimitsAtT(t),
     });
   }
+
+  const getTrackLimitsAt = (t: number): TrackLimitMetrics => {
+    const idx = Math.round((((t % 1) + 1) % 1) * sampleCount) % sampleCount;
+    return curveSamples[idx].limits;
+  };
 
   const getClosestSample = (x: number, z: number) => {
     let bestIdx = 0;
@@ -294,7 +386,7 @@ export function buildDesertTrack(
       .setFriction(0.45)
       .setRestitution(0.25);
     world.createCollider(desc);
-    obstacles.push({ x, y, z, radius: Math.max(hx, hz), halfHeight: hy, kind });
+    obstacles.push({ x, y, z, radius: hx, halfHeight: hy, kind });
 
     const dbg = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2), debugMatGate);
     dbg.position.set(x, y, z);
@@ -422,15 +514,16 @@ export function buildDesertTrack(
   for (const archT of [0.22, 0.44, 0.76]) {
     const pt = curve.getPointAt(archT);
     const tan = curve.getTangentAt(archT).normalize();
-    // Wide canyon arch span (half = 20.5m) keeps massive base rocks > 14m clear of centerline (road + car margin!)
-    const archHalf = roadWidth * 0.5 + 12.0; // 20.5m from centerline
+    const archBaseRadius = 5.2;
+    // Wide canyon arch span keeps stone bases completely outside road + max shoulder + rock clearance buffer
+    const archHalf = roadHalfWidth + maxShoulder + TRACK_LIMITS_CONFIG.rockClearanceBufferMeters + archBaseRadius + 0.8;
     buildCanyonArch(scene, pt, tan, archHalf, rockMat);
 
     // Solid cylinder colliders matching left/right canyon arch stone bases
     const right = new THREE.Vector3().crossVectors(tan, up).normalize();
     for (const side of [-1, 1]) {
       const bp = pt.clone().addScaledVector(right, side * archHalf);
-      addCylinderCollider(bp.x, bp.y + 7.0, bp.z, 7.0, 5.2, 'arch');
+      addCylinderCollider(bp.x, bp.y + 7.0, bp.z, 7.0, archBaseRadius, 'arch');
     }
 
     // Cheap fake additive sun light shaft streaming through each Canyon Arch
@@ -467,8 +560,9 @@ export function buildDesertTrack(
     [95, -20, 26, 26],
     [72, 65, 22, 22],
   ];
-  // Automatic track-clearance helper: guarantees road + sandy shoulder + 1 car-width margin (20m) + object radius
-  const minTrackCorridor = roadWidth * 0.5 + 8.0 + 3.5; // 8.5m road + 8m shoulder + 3.5m car-width margin = 20m
+  // Automatic track-clearance helper: guarantees road + max sharp-corner shoulder + rock buffer + extra margin
+  const minTrackCorridor =
+    roadHalfWidth + maxShoulder + TRACK_LIMITS_CONFIG.rockClearanceBufferMeters + 2.5;
   const pushClearOfTrack = (x: number, z: number, objRadius: number): { x: number; z: number } => {
     let cx = x;
     let cz = z;
@@ -510,8 +604,24 @@ export function buildDesertTrack(
   }
 
   // Roadside Rally Pennant Flags & Dakar Corner Chevron Boards + Low Sharp-Corner Barriers (Instanced!)
-  buildRoadsideDetails(scene, curve, roadWidth);
-  buildCornerChevrons(scene, curve, roadWidth, boulderMat, addBoxCollider);
+  const pushBarrierClear = (x: number, z: number, halfWidth: number): { x: number; z: number } => {
+    let cx = x;
+    let cz = z;
+    for (let iter = 0; iter < 5; iter++) {
+      const { sample, dist } = getClosestSample(cx, cz);
+      const reqDist = sample.limits.rockClearanceRadius + halfWidth + 0.35;
+      if (dist >= reqDist) break;
+      const dx = cx - sample.point.x;
+      const dz = cz - sample.point.z;
+      const len = Math.max(0.001, Math.hypot(dx, dz));
+      const push = reqDist - dist + 0.25;
+      cx += (dx / len) * push;
+      cz += (dz / len) * push;
+    }
+    return { x: cx, z: cz };
+  };
+  buildRoadsideDetails(scene, curve, getTrackLimitsAt);
+  buildCornerChevrons(scene, curve, getTrackLimitsAt, pushBarrierClear, boulderMat, addBoxCollider);
 
   // Saguaro Cacti, Desert Sagebrush Shrubs & Smooth PBR Sandstone Boulders — ALL INSTANCED (~6 draw calls total!)
   const cactusMat = new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 });
@@ -636,6 +746,7 @@ export function buildDesertTrack(
       distance: dist,
       tangent: sample.tangent.clone(),
       point: sample.point.clone(),
+      limits: sample.limits,
     };
   };
 
@@ -653,32 +764,34 @@ export function buildDesertTrack(
     }
   };
 
-  // Automatic runtime clearance audit: ensure zero rocks/mesas/arches overlap road + 1 car width (12m)
-  const minSafeEdge = roadWidth * 0.5 + 3.5;
+  // Automatic runtime clearance audit: ensure zero rocks/mesas/arches overlap road + allowed shoulder + buffer
   for (const obs of obstacles) {
     if (obs.kind === 'gate') continue;
-    const { dist } = getClosestSample(obs.x, obs.z);
-    if (dist - obs.radius < minSafeEdge) {
+    const { sample, dist } = getClosestSample(obs.x, obs.z);
+    const minSafeEdge = sample.limits.rockClearanceRadius;
+    if (dist - obs.radius < minSafeEdge - 0.05) {
       console.warn('[Track Clearance Warning]', obs.kind, {
         x: obs.x.toFixed(1),
         z: obs.z.toFixed(1),
         dist: dist.toFixed(2),
         radius: obs.radius.toFixed(2),
         clearance: (dist - obs.radius).toFixed(2),
+        required: minSafeEdge.toFixed(2),
       });
     }
   }
 
-  // Add Track Limits debug ribbon lines (road edge, sandy shoulder, off-track threshold)
-  const addTrackLimitLine = (offsetFromCenter: number, colorHex: string) => {
+  // Add Track Limits debug ribbon lines (road edge, dynamic shoulder/off-track boundary, rock-clearance line)
+  const addTrackLimitLine = (getOffset: (limits: TrackLimitMetrics) => number, colorHex: string) => {
     const pts: THREE.Vector3[] = [];
-    const segs = 140;
+    const segs = 160;
     for (let i = 0; i <= segs; i++) {
       const t = (i % segs) / segs;
       const pt = curve.getPointAt(t);
       const tan = curve.getTangentAt(t).normalize();
       const right = new THREE.Vector3().crossVectors(tan, up).normalize();
-      const p = pt.clone().addScaledVector(right, offsetFromCenter);
+      const limits = getTrackLimitsAt(t);
+      const p = pt.clone().addScaledVector(right, getOffset(limits));
       p.y = sampleGroundHeight(p.x, p.z) + 0.45;
       pts.push(p);
     }
@@ -687,9 +800,9 @@ export function buildDesertTrack(
     debugGroup.add(new THREE.Line(geo, mat));
   };
   for (const side of [-1, 1]) {
-    addTrackLimitLine(side * (roadWidth * 0.5), '#facc15');       // Road edge
-    addTrackLimitLine(side * (roadWidth * 0.5 + 8), '#f97316');   // Sandy shoulder
-    addTrackLimitLine(side * (roadWidth * 0.5 + 18), '#ef4444');  // Off-track limit
+    addTrackLimitLine((l) => side * l.roadHalfWidth, '#facc15');       // Road edge (yellow)
+    addTrackLimitLine((l) => side * l.offTrackRadius, '#ef4444');      // Off-track limit (red, widens on sharp corners)
+    addTrackLimitLine((l) => side * l.rockClearanceRadius, '#f97316'); // Rock-free clearance line (orange)
   }
 
   const toggleDebugOverlay = () => {
@@ -704,6 +817,7 @@ export function buildDesertTrack(
   return {
     curve,
     roadWidth,
+    limitsConfig: TRACK_LIMITS_CONFIG,
     checkpoints,
     boostPads,
     obstacles,
@@ -711,6 +825,7 @@ export function buildDesertTrack(
     startPosition: startPos.clone(),
     startTangent: startTan.clone(),
     sampleGroundHeight,
+    getTrackLimitsAt,
     getClosestTrackT,
     setActiveCheckpoint,
     setLightShaftsSunDirection,
@@ -1109,7 +1224,11 @@ function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number): 
 }
 
 /** Instanced Dakar/Baja vertical feather rally flags (3 draw calls total, replaces flat square signs) */
-function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, roadWidth: number) {
+function buildRoadsideDetails(
+  scene: THREE.Scene,
+  curve: THREE.CatmullRomCurve3,
+  getTrackLimitsAt: (t: number) => TrackLimitMetrics
+) {
   const up = new THREE.Vector3(0, 1, 0);
   const poleMat = new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.45, metalness: 0.6 });
 
@@ -1187,7 +1306,8 @@ function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3,
     const tan = curve.getTangentAt(t).normalize();
     const right = new THREE.Vector3().crossVectors(tan, up).normalize();
     const side = i % 2 === 0 ? 1 : -1;
-    const fPos = pt.clone().addScaledVector(right, side * (roadWidth * 0.5 + 2.4));
+    const limits = getTrackLimitsAt(t);
+    const fPos = pt.clone().addScaledVector(right, side * (limits.offTrackRadius + 0.8));
 
     dummy.position.set(fPos.x, fPos.y + 2.1, fPos.z);
     dummy.rotation.set(0, 0, 0);
@@ -1218,7 +1338,8 @@ function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3,
 function buildCornerChevrons(
   scene: THREE.Scene,
   curve: THREE.CatmullRomCurve3,
-  roadWidth: number,
+  getTrackLimitsAt: (t: number) => TrackLimitMetrics,
+  pushBarrierClear: (x: number, z: number, halfWidth: number) => { x: number; z: number },
   rockMat: THREE.Material,
   addBoxCollider: (
     x: number,
@@ -1275,7 +1396,8 @@ function buildCornerChevrons(
     const outsideSign = crossY > 0 ? 1 : -1;
     const pt = curve.getPointAt(t);
     const right = new THREE.Vector3().crossVectors(tanNow, up).normalize();
-    const bPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 2.6));
+    const limits = getTrackLimitsAt(t);
+    const bPos = pt.clone().addScaledVector(right, outsideSign * (limits.offTrackRadius + 0.9));
 
     dummy.position.set(bPos.x, bPos.y + 1.65, bPos.z);
     dummy.lookAt(pt.x - tanNow.x * 14, bPos.y + 1.65, pt.z - tanNow.z * 14);
@@ -1291,9 +1413,13 @@ function buildCornerChevrons(
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalL.x, postLocalL.y, 0)));
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalR.x, postLocalR.y, 0)));
 
-    // Low weathered rock barrier berm ONLY on truly sharp outside turns (clear of road + 1 full car width!)
+    // Low weathered rock barrier berm ONLY on truly sharp outside turns, strictly outside shoulder + rock clearance buffer!
     if (Math.abs(crossY) >= 0.115) {
-      const barPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 4.4));
+      const barrierHalfWidth = 0.72;
+      const barrierCenterOffset = limits.rockClearanceRadius + barrierHalfWidth + 0.35;
+      const rawBarPos = pt.clone().addScaledVector(right, outsideSign * barrierCenterOffset);
+      const safeBar = pushBarrierClear(rawBarPos.x, rawBarPos.z, barrierHalfWidth);
+      const barPos = new THREE.Vector3(safeBar.x, rawBarPos.y, safeBar.z);
       const yaw = Math.atan2(tanNow.x, tanNow.z);
       const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
       barrierMats.push(
@@ -1303,7 +1429,7 @@ function buildCornerChevrons(
           new THREE.Vector3(1, 1, 1)
         )
       );
-      addBoxCollider(barPos.x, barPos.y + 0.55, barPos.z, 0.72, 0.58, 2.35, yaw, 'rock');
+      addBoxCollider(barPos.x, barPos.y + 0.55, barPos.z, barrierHalfWidth, 0.58, 2.35, yaw, 'rock');
     }
   }
 
