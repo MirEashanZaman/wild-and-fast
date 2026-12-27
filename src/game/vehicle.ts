@@ -698,10 +698,16 @@ export class PlayerVehicle {
       if (this.controller.wheelIsInContact(i)) grounded++;
     }
     this.groundedWheels = grounded;
+    const absLat = Math.abs(this.lateralSpeedMs);
+    const absFwd = Math.abs(this.forwardSpeedMs);
+    const slipRatio = absLat / Math.max(1, absFwd);
+    // Only count as drifting when genuinely moving forward (> 30 km/h) AND sliding sideways
     this.isDrifting =
+      allowDrive &&
       grounded >= 2 &&
-      this.speedKmh > 35 &&
-      (Math.abs(this.lateralSpeedMs) > 4.2 || (driftingInput && Math.abs(this.currentSteer) > 0.08));
+      this.forwardSpeedMs > 8.3 &&
+      absLat > 3.4 &&
+      slipRatio > 0.18;
 
     if (this.forwardSpeedMs < -1.0) {
       this.gear = -1;
