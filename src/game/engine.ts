@@ -33,7 +33,7 @@ import type {
 const STORAGE_KEY = 'wild_and_fast_best_times_v1';
 const QUALITY_STORAGE_KEY = 'wild_and_fast_quality_v1';
 const MOTION_BLUR_STORAGE_KEY = 'wild_and_fast_motion_blur_v1';
-const POLY_HAVEN_HDRI_URL = '/assets/hdri/evening_road_01_puresky_1k.hdr';
+const POLY_HAVEN_HDRI_URL = '/assets/hdri/syferfontein_1d_clear_puresky_1k.hdr';
 
 export function loadSavedQuality(): QualityPreset {
   try {
@@ -171,7 +171,7 @@ export class DesertRacingEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 0.78;
 
     // Ensure canvas always fills container, stays behind UI, and never intercepts UI clicks
     this.container.innerHTML = '';
@@ -185,18 +185,18 @@ export class DesertRacingEngine {
     canvas.style.pointerEvents = 'none';
     this.container.appendChild(canvas);
 
-    // 2. Scene, Instant Fallback Sky + Poly Haven CC0 HDRI Sky & Warm Desert Distance Haze
+    // 2. Scene, Clear Warm Sunset Poly Haven HDRI Sky & Reduced Distance Haze
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#dca878', 0.0024);
+    this.scene.fog = new THREE.FogExp2('#c88e5a', 0.00095);
     this.fallbackSkyDome = createDesertSkyDome();
     this.scene.add(this.fallbackSkyDome);
 
     const fallbackHdri = createDesertHDRIEnvironment(this.renderer);
     this.scene.environment = fallbackHdri.envMap;
-    this.scene.environmentIntensity = 0.8;
+    this.scene.environmentIntensity = 0.45;
     this.disposeHDRI = fallbackHdri.dispose;
 
-    // Load genuine Poly Haven CC0 golden-hour HDRI sky asynchronously (zero blocking on startup)
+    // Load genuine Poly Haven CC0 clear warm sunset HDRI sky asynchronously
     loadPolyHavenHDRI(this.renderer, POLY_HAVEN_HDRI_URL)
       .then((loaded) => {
         if (this.disposed) {
@@ -206,10 +206,11 @@ export class DesertRacingEngine {
         this.disposeHDRI?.();
         this.disposeHDRI = loaded.dispose;
         this.scene.background = loaded.background;
-        this.scene.backgroundBlurriness = 0.015;
-        this.scene.backgroundIntensity = 1.05;
+        this.scene.backgroundBlurriness = 0.0;
+        this.scene.backgroundIntensity = 0.85;
         this.scene.environment = loaded.envMap;
-        this.scene.environmentIntensity = this.quality === 'high' ? 1.0 : 0.88;
+        this.scene.environmentIntensity =
+          this.quality === 'low' ? 0.38 : this.quality === 'medium' ? 0.45 : 0.52;
         this.sunDirection.copy(loaded.sunDirection);
         this.track?.setLightShaftsSunDirection(this.sunDirection);
         if (this.fallbackSkyDome) {
@@ -230,12 +231,12 @@ export class DesertRacingEngine {
       1400
     );
 
-    // Subtle warm sky / desert sand hemisphere fill to complement HDRI IBL
-    const hemi = new THREE.HemisphereLight('#ffe0b5', '#7a4b2a', 0.45);
+    // Subtle warm sky / desert sand hemisphere fill (kept low so shadows stay rich)
+    const hemi = new THREE.HemisphereLight('#ffdcb0', '#6b4226', 0.22);
     this.scene.add(hemi);
 
-    // Warm Low Golden-Hour Sun with Soft Directional Shadows
-    this.sunLight = new THREE.DirectionalLight('#ffd199', 2.85);
+    // Warm Low Golden Sunset Sun with Soft Directional Shadows
+    this.sunLight = new THREE.DirectionalLight('#ffc482', 2.55);
     this.sunLight.position.copy(this.sunDirection).multiplyScalar(110);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -429,7 +430,7 @@ export class DesertRacingEngine {
     this.colorGradePass.enabled = true;
     this.colorGradePass.uniforms.uHeatStrength.value =
       preset === 'low' ? 0.0 : preset === 'medium' ? 0.65 : 1.0;
-    this.scene.environmentIntensity = preset === 'low' ? 0.75 : preset === 'medium' ? 0.88 : 1.0;
+    this.scene.environmentIntensity = preset === 'low' ? 0.38 : preset === 'medium' ? 0.45 : 0.52;
 
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
