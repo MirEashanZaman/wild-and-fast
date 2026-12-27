@@ -3,8 +3,8 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   createBoostPadTexture,
   createCheckeredBannerTexture,
+  createCheckpointBannerTexture,
   createRallyRoadTextures,
-  createSandstoneTextures,
 } from './textures';
 import {
   applySubsurfaceScattering,
@@ -221,14 +221,14 @@ export function buildDesertTrack(
   const startTan = curve.getTangentAt(0).normalize();
   buildStartGantry(scene, startPos, startTan, roadWidth);
 
-  // 4. Checkpoints (12 around the loop)
+  // 4. Proper Motorsport Rally Checkpoint Gates (12 around the loop)
   const totalCheckpoints = 12;
   const checkpoints: CheckpointData[] = [];
   for (let i = 0; i < totalCheckpoints; i++) {
     const t = i / totalCheckpoints;
     const pt = curve.getPointAt(t);
     const tan = curve.getTangentAt(t).normalize();
-    const { gateMesh, ringMat } = buildCheckpointGate(pt, tan, roadWidth, i === 0);
+    const { gateMesh, ringMat } = buildCheckpointGate(pt, tan, roadWidth, i);
     scene.add(gateMesh);
     checkpoints.push({
       index: i,
@@ -243,13 +243,13 @@ export function buildDesertTrack(
   const setActiveCheckpoint = (idx: number) => {
     for (const cp of checkpoints) {
       if (cp.index === idx) {
-        cp.ringMat.color.set('#fbbf24').multiplyScalar(1.65); // HDR emissive for Bloom
-        cp.ringMat.opacity = 0.82;
+        cp.ringMat.color.set('#fbbf24').multiplyScalar(1.75); // Bright HDR amber LED when active
+        cp.ringMat.opacity = 0.95;
         cp.gateMesh.visible = true;
       } else {
-        cp.ringMat.color.set('#78716c');
-        cp.ringMat.opacity = 0.14;
-        cp.gateMesh.visible = cp.index !== 0;
+        cp.ringMat.color.set('#57534e');
+        cp.ringMat.opacity = 0.25;
+        cp.gateMesh.visible = cp.index !== 0; // Keep physical rally gates visible around track
       }
     }
   };
@@ -277,17 +277,34 @@ export function buildDesertTrack(
     boostPads.push({ position: pt.clone(), direction: tan.clone(), radius: 4.5 });
   }
 
-  // 6. Red-Rock Sandstone Cliffs, Canyon Arches + Volumetric Fog Sun Shafts
-  const sandstonePBR = createSandstoneTextures();
+  // 6. Real Poly Haven CC0 PBR Sandstone Rock Material for Mesas, Boulders & Canyon Arches
+  const texLoader = new THREE.TextureLoader();
+  const loadRockTex = (path: string, isColor: boolean, rx: number, ry: number) => {
+    const t = texLoader.load(path);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(rx, ry);
+    t.anisotropy = 8;
+    t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    return t;
+  };
   const rockMat = new THREE.MeshStandardMaterial({
-    map: sandstonePBR.map,
-    normalMap: sandstonePBR.normalMap,
-    normalScale: new THREE.Vector2(1.4, 1.4),
-    roughnessMap: sandstonePBR.roughnessMap,
+    color: '#d99e7c', // Warm Mojave red-sandstone tint over Poly Haven dry boulder PBR
+    map: loadRockTex('/assets/textures/rock_boulder_dry_diff_1k.jpg', true, 3, 2),
+    normalMap: loadRockTex('/assets/textures/rock_boulder_dry_nor_1k.jpg', false, 3, 2),
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughnessMap: loadRockTex('/assets/textures/rock_boulder_dry_rough_1k.jpg', false, 3, 2),
     roughness: 1.0,
-    aoMap: sandstonePBR.aoMap,
-    aoMapIntensity: 0.85,
-    metalness: 0.04,
+    metalness: 0.03,
+  });
+  const boulderMat = new THREE.MeshStandardMaterial({
+    color: '#cc8f6c',
+    map: loadRockTex('/assets/textures/rock_boulder_dry_diff_1k.jpg', true, 1.5, 1.5),
+    normalMap: loadRockTex('/assets/textures/rock_boulder_dry_nor_1k.jpg', false, 1.5, 1.5),
+    normalScale: new THREE.Vector2(1.55, 1.55),
+    roughnessMap: loadRockTex('/assets/textures/rock_boulder_dry_rough_1k.jpg', false, 1.5, 1.5),
+    roughness: 1.0,
+    metalness: 0.03,
   });
 
   const volumetricMat = createVolumetricShaftMaterial();
@@ -317,6 +334,7 @@ export function buildDesertTrack(
     scene.add(shaft);
   }
 
+  const seededRand = mulberry32(42026);
   const mesaPositions: [number, number, number, number][] = [
     [-95, -90, 32, 34],
     [110, -260, 44, 42],
@@ -331,8 +349,8 @@ export function buildDesertTrack(
   ];
   for (const [mx, mz, radius, height] of mesaPositions) {
     const my = sampleGroundHeight(mx, mz);
-    const mesa = createMesa(radius, height, rockMat);
-    mesa.position.set(mx, my - 2, mz);
+    const mesa = createMesa(radius, height, rockMat, seededRand);
+    mesa.position.set(mx, my - 2.5, mz);
     scene.add(mesa);
   }
 
@@ -343,38 +361,53 @@ export function buildDesertTrack(
   // Roadside Rally Pennant Flags with Subsurface Scattering fabric translucency
   buildRoadsideDetails(scene, curve, roadWidth);
 
-  // Saguaro Cacti (with Subsurface Scattering!) & Normal-mapped Boulders
+  // Saguaro Cacti, Desert Sagebrush Shrubs (with SSS!) & Sculpted PBR Sandstone Boulders
   const cactusMat = applySubsurfaceScattering(
     new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 }),
     '#9be85a',
     0.52,
     2.8
   );
-  const boulderMat = rockMat;
-  const seededRand = mulberry32(42026);
+  const shrubMat = applySubsurfaceScattering(
+    new THREE.MeshStandardMaterial({ color: '#6b7042', roughness: 0.88 }),
+    '#b8b86b',
+    0.55,
+    2.5
+  );
+  const dryShrubMat = applySubsurfaceScattering(
+    new THREE.MeshStandardMaterial({ color: '#8a764c', roughness: 0.92 }),
+    '#d4b47c',
+    0.45,
+    2.4
+  );
 
-  for (let i = 0; i < 115; i++) {
+  for (let i = 0; i < 180; i++) {
     const rx = centerX + (seededRand() - 0.5) * 520;
     const rz = centerZ + (seededRand() - 0.5) * 480;
     const { dist } = getClosestSample(rx, rz);
-    if (dist < roadWidth * 0.85 + 6) continue;
+    if (dist < roadWidth * 0.82 + 4.5) continue;
 
     const ry = sampleGroundHeight(rx, rz);
-    if (seededRand() < 0.62) {
+    const roll = seededRand();
+    if (roll < 0.34) {
       const cactus = createSaguaroCactus(cactusMat, 0.8 + seededRand() * 0.9, seededRand);
       cactus.position.set(rx, ry - 0.2, rz);
       cactus.rotation.y = seededRand() * Math.PI * 2;
       scene.add(cactus);
+    } else if (roll < 0.72) {
+      const shrub = createDesertShrub(
+        seededRand() > 0.4 ? shrubMat : dryShrubMat,
+        0.75 + seededRand() * 1.15,
+        seededRand
+      );
+      shrub.position.set(rx, ry - 0.1, rz);
+      shrub.rotation.y = seededRand() * Math.PI * 2;
+      scene.add(shrub);
     } else {
-      const s = 1.2 + seededRand() * 3.4;
-      const bGeo = new THREE.DodecahedronGeometry(s, 0);
-      ensureAOChannel(bGeo);
-      const boulder = new THREE.Mesh(bGeo, boulderMat);
-      boulder.scale.set(1.2, 0.65 + seededRand() * 0.4, 1.0);
-      boulder.position.set(rx, ry + s * 0.25, rz);
-      boulder.rotation.set(seededRand(), seededRand(), seededRand());
-      boulder.castShadow = true;
-      boulder.receiveShadow = true;
+      const s = 1.1 + seededRand() * 3.6;
+      const boulder = createSculptedBoulder(s, boulderMat, seededRand);
+      boulder.position.set(rx, ry + s * 0.18, rz);
+      boulder.rotation.set(seededRand() * 0.5, seededRand() * Math.PI * 2, seededRand() * 0.5);
       scene.add(boulder);
     }
   }
@@ -457,39 +490,84 @@ function buildStartGantry(
   scene.add(group);
 }
 
+/** Proper Motorsport Truss Rally Checkpoint Gate (replaces plain black poles) */
 function buildCheckpointGate(
   pos: THREE.Vector3,
   tan: THREE.Vector3,
   roadWidth: number,
-  isStart: boolean
+  index: number
 ) {
   const gateMesh = new THREE.Group();
-  const halfW = roadWidth * 0.56;
+  const halfW = roadWidth * 0.57;
 
-  const postMat = new THREE.MeshStandardMaterial({ color: '#292524', roughness: 0.5, metalness: 0.4 });
+  const trussMat = new THREE.MeshStandardMaterial({
+    color: '#d4d4d8',
+    roughness: 0.35,
+    metalness: 0.72,
+  });
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: '#b91c1c',
+    roughness: 0.55,
+    metalness: 0.2,
+  });
   const ringMat = new THREE.MeshBasicMaterial({
     color: '#f59e0b',
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.85,
     side: THREE.DoubleSide,
   });
 
-  if (!isStart) {
-    const postGeo = new THREE.CylinderGeometry(0.22, 0.28, 6.2, 8);
-    const lp = new THREE.Mesh(postGeo, postMat);
-    lp.position.set(-halfW, 3.1, 0);
-    const rp = new THREE.Mesh(postGeo, postMat);
-    rp.position.set(halfW, 3.1, 0);
+  if (index !== 0) {
+    const pillarH = 7.4;
+    const strutGeo = new THREE.CylinderGeometry(0.11, 0.11, pillarH, 6);
+    const braceGeo = new THREE.BoxGeometry(0.1, 0.1, 1.05);
+    const baseGeo = new THREE.BoxGeometry(1.15, 0.95, 1.55);
 
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 0.55, 0.18), ringMat);
-    beam.position.set(0, 5.8, 0);
+    for (const side of [-1, 1]) {
+      const xPos = side * halfW;
+      // Red safety impact footing base
+      const base = new THREE.Mesh(baseGeo, baseMat);
+      base.position.set(xPos, 0.47, 0);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      gateMesh.add(base);
 
-    const sideLeft = new THREE.Mesh(new THREE.BoxGeometry(0.2, 5.6, 0.2), ringMat);
-    sideLeft.position.set(-halfW + 0.35, 2.8, 0);
-    const sideRight = new THREE.Mesh(new THREE.BoxGeometry(0.2, 5.6, 0.2), ringMat);
-    sideRight.position.set(halfW - 0.35, 2.8, 0);
+      // Dual brushed aluminum truss uprights
+      const frontPost = new THREE.Mesh(strutGeo, trussMat);
+      frontPost.position.set(xPos, pillarH * 0.5, 0.42);
+      frontPost.castShadow = true;
+      const backPost = new THREE.Mesh(strutGeo, trussMat);
+      backPost.position.set(xPos, pillarH * 0.5, -0.42);
+      backPost.castShadow = true;
+      gateMesh.add(frontPost, backPost);
 
-    gateMesh.add(lp, rp, beam, sideLeft, sideRight);
+      // Horizontal truss cross-braces
+      for (let h = 1.6; h <= 6.4; h += 1.6) {
+        const brace = new THREE.Mesh(braceGeo, trussMat);
+        brace.position.set(xPos, h, 0);
+        gateMesh.add(brace);
+      }
+    }
+
+    // Overhead motorsport archway banner ("CHECKPOINT 01..11")
+    const bannerMat = new THREE.MeshStandardMaterial({
+      map: createCheckpointBannerTexture(index),
+      roughness: 0.42,
+      metalness: 0.15,
+    });
+    const header = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 + 1.2, 1.45, 0.65), bannerMat);
+    header.position.set(0, pillarH + 0.25, 0);
+    header.castShadow = true;
+    gateMesh.add(header);
+
+    // Glowing LED status light strip along underside & sides of the active gate
+    const ledBar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.94, 0.22, 0.72), ringMat);
+    ledBar.position.set(0, pillarH - 0.52, 0);
+    const ledLeft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.8, 0.18), ringMat);
+    ledLeft.position.set(-halfW + 0.45, 3.6, 0);
+    const ledRight = new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.8, 0.18), ringMat);
+    ledRight.position.set(halfW - 0.45, 3.6, 0);
+    gateMesh.add(ledBar, ledLeft, ledRight);
   }
 
   gateMesh.position.copy(pos);
@@ -497,6 +575,7 @@ function buildCheckpointGate(
   return { gateMesh, ringMat };
 }
 
+/** Sculpted curved natural sandstone canyon arch */
 function buildCanyonArch(
   scene: THREE.Scene,
   pos: THREE.Vector3,
@@ -505,55 +584,116 @@ function buildCanyonArch(
   mat: THREE.Material
 ) {
   const group = new THREE.Group();
-  const half = span * 0.55;
+  const half = span * 0.56;
+  const segments = 9;
 
-  const leftGeo = new THREE.CylinderGeometry(3.2, 5.5, 16, 7);
-  ensureAOChannel(leftGeo);
-  const leftBase = new THREE.Mesh(leftGeo, mat);
-  leftBase.position.set(-half, 7.5, 0);
-  leftBase.rotation.z = -0.12;
-  leftBase.castShadow = true;
-  leftBase.receiveShadow = true;
+  for (let i = 0; i <= segments; i++) {
+    const frac = i / segments;
+    const angle = frac * Math.PI; // 0 (right) -> PI (left)
+    const ax = Math.cos(angle) * half;
+    const ay = Math.sin(angle) * 15.2;
 
-  const rightGeo = new THREE.CylinderGeometry(3.4, 5.8, 16, 7);
-  ensureAOChannel(rightGeo);
-  const rightBase = new THREE.Mesh(rightGeo, mat);
-  rightBase.position.set(half, 7.5, 0);
-  rightBase.rotation.z = 0.12;
-  rightBase.castShadow = true;
-  rightBase.receiveShadow = true;
+    // Thicker weathered bases, sculpted tapering rock keystone at top
+    const thickness = 3.2 + Math.pow(Math.abs(frac - 0.5) * 2, 1.4) * 3.1;
+    const segGeo = new THREE.IcosahedronGeometry(thickness, 1);
+    displaceRockGeometry(segGeo, 0.22, i * 17 + 3);
+    const seg = new THREE.Mesh(segGeo, mat);
+    seg.position.set(ax, Math.max(2.2, ay), 0);
+    seg.scale.set(1.15, 0.95, 1.35);
+    seg.castShadow = true;
+    seg.receiveShadow = true;
+    group.add(seg);
+  }
 
-  const bridgeGeo = new THREE.BoxGeometry(span + 7, 4.2, 6.5);
-  ensureAOChannel(bridgeGeo);
-  const bridge = new THREE.Mesh(bridgeGeo, mat);
-  bridge.position.set(0, 15.2, 0);
-  bridge.castShadow = true;
-  bridge.receiveShadow = true;
-
-  group.add(leftBase, rightBase, bridge);
   group.position.copy(pos);
   group.lookAt(pos.clone().add(tan));
   scene.add(group);
 }
 
-function createMesa(radius: number, height: number, mat: THREE.Material): THREE.Group {
+/** Multi-tiered displaced sandstone mesa with cliff strata and talus rock base */
+function createMesa(
+  radius: number,
+  height: number,
+  mat: THREE.Material,
+  rand: () => number
+): THREE.Group {
   const g = new THREE.Group();
-  const baseGeo = new THREE.CylinderGeometry(radius * 0.68, radius, height * 0.65, 9);
-  ensureAOChannel(baseGeo);
+
+  // Tier 1: Wide talus rock base
+  const baseGeo = new THREE.CylinderGeometry(radius * 0.72, radius * 1.08, height * 0.45, 14, 4);
+  displaceRockGeometry(baseGeo, 0.14, Math.floor(rand() * 1000));
   const base = new THREE.Mesh(baseGeo, mat);
-  base.position.y = height * 0.325;
+  base.position.y = height * 0.225;
   base.castShadow = true;
   base.receiveShadow = true;
 
-  const topGeo = new THREE.CylinderGeometry(radius * 0.52, radius * 0.66, height * 0.38, 9);
-  ensureAOChannel(topGeo);
+  // Tier 2: Steep stratified sandstone middle cliff
+  const midGeo = new THREE.CylinderGeometry(radius * 0.58, radius * 0.74, height * 0.35, 14, 4);
+  displaceRockGeometry(midGeo, 0.12, Math.floor(rand() * 1000) + 77);
+  const mid = new THREE.Mesh(midGeo, mat);
+  mid.position.y = height * 0.6;
+  mid.castShadow = true;
+  mid.receiveShadow = true;
+
+  // Tier 3: Flat weathered tabletop cap
+  const topGeo = new THREE.CylinderGeometry(radius * 0.52, radius * 0.59, height * 0.22, 12, 2);
+  displaceRockGeometry(topGeo, 0.09, Math.floor(rand() * 1000) + 193);
   const top = new THREE.Mesh(topGeo, mat);
-  top.position.y = height * 0.81;
+  top.position.y = height * 0.87;
   top.castShadow = true;
   top.receiveShadow = true;
 
-  g.add(base, top);
+  g.add(base, mid, top);
   return g;
+}
+
+/** Sculpted fractured desert boulder */
+function createSculptedBoulder(size: number, mat: THREE.Material, rand: () => number): THREE.Mesh {
+  const geo = new THREE.IcosahedronGeometry(size, 1);
+  displaceRockGeometry(geo, 0.28, Math.floor(rand() * 10000));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.scale.set(1.2 + rand() * 0.35, 0.55 + rand() * 0.4, 0.95 + rand() * 0.3);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Multi-tuft desert sagebrush / creosote shrub */
+function createDesertShrub(mat: THREE.Material, scale: number, rand: () => number): THREE.Group {
+  const g = new THREE.Group();
+  const tufts = 5 + Math.floor(rand() * 4);
+  for (let i = 0; i < tufts; i++) {
+    const r = 0.42 + rand() * 0.48;
+    const tuftGeo = new THREE.IcosahedronGeometry(r, 1);
+    displaceRockGeometry(tuftGeo, 0.32, i * 29 + Math.floor(rand() * 100));
+    const tuft = new THREE.Mesh(tuftGeo, mat);
+    const angle = (i / tufts) * Math.PI * 2 + rand() * 0.5;
+    const dist = rand() * 0.65;
+    tuft.position.set(Math.cos(angle) * dist, r * 0.55 + rand() * 0.22, Math.sin(angle) * dist);
+    tuft.scale.set(1.1, 0.72 + rand() * 0.35, 1.1);
+    tuft.castShadow = true;
+    tuft.receiveShadow = true;
+    g.add(tuft);
+  }
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/** Deterministic vertex displacement to turn geometric primitives into natural weathered rock */
+function displaceRockGeometry(geo: THREE.BufferGeometry, amount: number, seed: number) {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n =
+      Math.sin(x * 0.37 + seed) * Math.cos(y * 0.41 + seed * 0.7) +
+      Math.sin(z * 0.29 - y * 0.53 + seed * 1.3) * 0.5;
+    const factor = 1 + n * amount;
+    pos.setXYZ(i, x * factor, y * (1 + n * amount * 0.35), z * factor);
+  }
+  geo.computeVertexNormals();
+  ensureAOChannel(geo);
 }
 
 function createSaguaroCactus(mat: THREE.Material, scale: number, rand: () => number): THREE.Group {
