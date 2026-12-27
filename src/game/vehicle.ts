@@ -89,6 +89,7 @@ export interface WheelVisual {
 export interface CarMeshBundle {
   root: THREE.Group;
   bodyGroup: THREE.Group;
+  contactShadow: THREE.Mesh;
   wheels: WheelVisual[];
   brakeLights: THREE.MeshStandardMaterial;
   nitroFlames: THREE.Group[];
@@ -150,18 +151,22 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     metalness: 0.55,
   });
 
-  // Grounded Ambient Occlusion Contact Shadow beneath chassis
-  const aoGeo = new THREE.PlaneGeometry(2.75, 4.9);
+  // Grounded Soft Contact Shadow plane hugging the sand/road directly under the car
+  const aoGeo = new THREE.PlaneGeometry(3.1, 5.4);
   aoGeo.rotateX(-Math.PI / 2);
   const aoMat = new THREE.MeshBasicMaterial({
     map: getContactAOTexture(),
     transparent: true,
     depthWrite: false,
-    opacity: 0.8,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    opacity: 0.9,
   });
-  const contactAO = new THREE.Mesh(aoGeo, aoMat);
-  contactAO.position.set(0, -0.34, 0);
-  root.add(contactAO);
+  const contactShadow = new THREE.Mesh(aoGeo, aoMat);
+  contactShadow.position.set(0, -0.48, 0);
+  contactShadow.renderOrder = 1;
+  root.add(contactShadow);
 
   // Millimeter-aligned exterior accessories derived from exact GLB body bounds
   // GLB body: X [-0.75..0.75], Y [0.40..1.55], Z [-1.40..1.40]
@@ -409,7 +414,7 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     );
   }
 
-  return { root, bodyGroup, wheels, brakeLights, nitroFlames, nitroLight };
+  return { root, bodyGroup, contactShadow, wheels, brakeLights, nitroFlames, nitroLight };
 }
 
 /** Updates visible coilover shock compression & A-arm angle between chassis anchor and wheel hub */
@@ -715,11 +720,13 @@ export class PlayerVehicle {
     this.meshBundle.root.position.set(pos.x, pos.y, pos.z);
     this.meshBundle.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
 
+    let avgSusp = 0;
     for (let i = 0; i < 4; i++) {
       const wVis = this.meshBundle.wheels[i];
       const conn = this.wheelOffsets[i];
       const suspLen = this.controller.wheelSuspensionLength(i) ?? this.spec.suspensionRestLength;
       const steer = this.controller.wheelSteering(i) ?? 0;
+      avgSusp += suspLen;
 
       const wheelLocalPos = new THREE.Vector3(conn.x, conn.y - suspLen, conn.z);
       wVis.pivot.position.copy(wheelLocalPos);
@@ -732,6 +739,13 @@ export class PlayerVehicle {
       // Animate visible coilover shocks & A-arm control arms in real time!
       updateSuspensionVisual(wVis.suspension, wheelLocalPos, this.spec.suspensionRestLength);
     }
+
+    // Keep soft contact shadow hugging the ground plane directly beneath the tires
+    avgSusp *= 0.25;
+    const groundLocalY = 0.24 - avgSusp - this.spec.wheelRadius + 0.06;
+    this.meshBundle.contactShadow.position.y = groundLocalY;
+    const shadowMat = this.meshBundle.contactShadow.material as THREE.MeshBasicMaterial;
+    shadowMat.opacity = this.groundedWheels > 0 ? 0.9 : 0.38;
   }
 
   public getPosition(): THREE.Vector3 {
