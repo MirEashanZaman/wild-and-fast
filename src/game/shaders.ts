@@ -639,18 +639,21 @@ export function createMotionBlurPass(): ShaderPass {
 }
 
 /**
- * Cinematic Desert Color Grading ShaderPass:
- * Golden-amber highlight / deep desert-shadow split-toning, S-curve contrast,
- * subtle saturation lift, and cinematic edge vignette.
+ * Combined Desert Heat Shimmer + Cinematic Color Grading ShaderPass:
+ * - Rising horizon convection heat-haze shimmer (saves a full-screen pass for 60 FPS!)
+ * - Golden-amber highlight / cool shadow split-toning, S-curve contrast,
+ *   saturation lift, and subtle cinematic lens vignette.
  */
 export function createColorGradePass(): ShaderPass {
   return new ShaderPass({
     uniforms: {
       tDiffuse: { value: null },
+      uTime: { value: 0.0 },
+      uHeatStrength: { value: 0.75 },
       uExposure: { value: 1.02 },
-      uContrast: { value: 1.08 },
-      uSaturation: { value: 1.14 },
-      uVignette: { value: 0.28 },
+      uContrast: { value: 1.07 },
+      uSaturation: { value: 1.13 },
+      uVignette: { value: 0.26 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -661,6 +664,8 @@ export function createColorGradePass(): ShaderPass {
     `,
     fragmentShader: `
       uniform sampler2D tDiffuse;
+      uniform float uTime;
+      uniform float uHeatStrength;
       uniform float uExposure;
       uniform float uContrast;
       uniform float uSaturation;
@@ -668,7 +673,21 @@ export function createColorGradePass(): ShaderPass {
       varying vec2 vUv;
 
       void main() {
-        vec4 tex = texture2D(tDiffuse, vUv);
+        vec2 sampleUv = vUv;
+
+        // Subtle rising desert heat shimmer along the distant horizon band
+        if (uHeatStrength > 0.001) {
+          float horizonBand = smoothstep(0.32, 0.50, vUv.y) * (1.0 - smoothstep(0.54, 0.72, vUv.y));
+          // Keep the center foreground car crisp
+          float centerProtect = smoothstep(0.08, 0.28, length(vUv - vec2(0.5, 0.42)));
+          float wave1 = sin(vUv.y * 95.0 - uTime * 8.5 + vUv.x * 24.0);
+          float wave2 = cos(vUv.y * 145.0 - uTime * 11.2 - vUv.x * 38.0);
+          float shimmer = (wave1 * 0.6 + wave2 * 0.4) * horizonBand * centerProtect * uHeatStrength;
+          sampleUv.x += shimmer * 0.0014;
+          sampleUv.y += shimmer * 0.0008;
+        }
+
+        vec4 tex = texture2D(tDiffuse, clamp(sampleUv, 0.001, 0.999));
         vec3 col = tex.rgb * uExposure;
 
         // Split-tone desert grade: cool slate-indigo shadows, warm golden-amber highlights
@@ -686,7 +705,7 @@ export function createColorGradePass(): ShaderPass {
 
         // Cinematic lens vignette
         float d = length(vUv - 0.5);
-        float vig = 1.0 - smoothstep(0.42, 0.92, d) * uVignette;
+        float vig = 1.0 - smoothstep(0.44, 0.94, d) * uVignette;
         col *= vig;
 
         gl_FragColor = vec4(max(col, 0.0), tex.a);
