@@ -1,8 +1,9 @@
 import { motion } from 'motion/react';
-import { Flame, Flag, Gauge, Play, Timer, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { Flame, Flag, Gauge, Play, SlidersHorizontal, Timer, Trophy, Volume2, VolumeX } from 'lucide-react';
 import {
   VEHICLE_SPECS,
   type BestTimeEntry,
+  type QualityPreset,
   type RaceConfig,
   type RaceMode,
   type VehicleId,
@@ -12,10 +13,12 @@ import { formatRaceTime } from './format';
 interface MainMenuProps {
   config: RaceConfig;
   bestTimes: BestTimeEntry[];
+  quality: QualityPreset;
   muted: boolean;
   onSelectVehicle: (id: VehicleId) => void;
   onChangeMode: (mode: RaceMode) => void;
   onChangeLaps: (laps: number) => void;
+  onChangeQuality: (quality: QualityPreset) => void;
   onToggleMute: () => void;
   onStart: () => void;
 }
@@ -25,10 +28,12 @@ const VEHICLE_LIST = Object.values(VEHICLE_SPECS);
 export function MainMenu({
   config,
   bestTimes,
+  quality,
   muted,
   onSelectVehicle,
   onChangeMode,
   onChangeLaps,
+  onChangeQuality,
   onToggleMute,
   onStart,
 }: MainMenuProps) {
@@ -192,6 +197,28 @@ export function MainMenu({
                     }`}
                   >
                     {laps} {laps === 1 ? 'Lap' : 'Laps'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-black/25 px-3 py-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-amber-100/80">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
+                Graphics Quality
+              </span>
+              <div className="flex items-center gap-1.5">
+                {(['low', 'medium', 'high'] as const).map((q) => (
+                  <button
+                    key={q}
+                    onClick={() => onChangeQuality(q)}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-bold uppercase transition ${
+                      quality === q
+                        ? 'bg-amber-400 text-stone-950'
+                        : 'bg-white/5 text-amber-100/75 hover:bg-white/15'
+                    }`}
+                  >
+                    {q === 'medium' ? 'Med' : q}
                   </button>
                 ))}
               </div>
