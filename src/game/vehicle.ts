@@ -837,6 +837,7 @@ export class AIRacer {
   private laneOffset: number;
   private baseMaxSpeed: number;
   private wheelSpin = 0;
+  private hasPassedHalfway = false;
   private track: DesertTrack;
   private totalLaps: number;
 
@@ -951,7 +952,13 @@ export class AIRacer {
     const prevT = this.splineT;
     this.splineT = (this.splineT + deltaT) % 1;
 
-    if (prevT > 0.85 && this.splineT < 0.15) {
+    // Require passing track midpoint before counting a lap wrap (prevents start-grid false lap!)
+    if (this.splineT > 0.42 && this.splineT < 0.62) {
+      this.hasPassedHalfway = true;
+    }
+
+    if (this.hasPassedHalfway && prevT > 0.85 && this.splineT < 0.15) {
+      this.hasPassedHalfway = false;
       this.lap++;
       if (this.lap > this.totalLaps && !this.finished) {
         this.finished = true;
