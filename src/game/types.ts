@@ -168,6 +168,9 @@ export interface TelemetrySnapshot {
   position: number;
   totalRacers: number;
   wrongWay: boolean;
+  onShoulder: boolean;
+  offTrack: boolean;
+  offTrackSeconds: number;
   cameraMode: CameraMode;
   quality: QualityPreset;
   motionBlurEnabled: boolean;
