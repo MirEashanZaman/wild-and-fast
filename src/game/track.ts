@@ -45,6 +45,8 @@ export interface DesertTrack {
     point: THREE.Vector3;
   };
   setActiveCheckpoint: (idx: number) => void;
+  setLightShaftsSunDirection: (sunDir: THREE.Vector3) => void;
+  setLightShaftsVisible: (visible: boolean) => void;
   updateShaders: (timeSec: number) => void;
 }
 
@@ -309,21 +311,23 @@ export function buildDesertTrack(
   });
 
   const volumetricMat = createVolumetricShaftMaterial();
-  const shaftGeo = new THREE.CylinderGeometry(3.5, 11.5, 52, 16, 1, true);
+  const shaftGeo = new THREE.CylinderGeometry(3.5, 11.5, 52, 12, 1, true);
+  const lightShafts: THREE.Mesh[] = [];
 
   for (const archT of [0.22, 0.44, 0.76]) {
     const pt = curve.getPointAt(archT);
     const tan = curve.getTangentAt(archT).normalize();
     buildCanyonArch(scene, pt, tan, roadWidth + 5, rockMat);
 
-    // Volumetric Sun Light Shaft angled along DESERT_SUN_DIR streaming through each Canyon Arch!
+    // Cheap fake additive sun light shaft streaming through each Canyon Arch
     const shaft = new THREE.Mesh(shaftGeo, volumetricMat);
     shaft.position.set(pt.x, pt.y + 18, pt.z);
     shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), DESERT_SUN_DIR);
     scene.add(shaft);
+    lightShafts.push(shaft);
   }
 
-  // Additional atmospheric sunbeams near Start/Finish & Oasis
+  // Two additional subtle sunbeams near Start/Finish & Oasis
   for (const [sx, sz] of [
     [12, -32],
     [148, 62],
@@ -333,6 +337,7 @@ export function buildDesertTrack(
     shaft.position.set(sx, sy + 20, sz);
     shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), DESERT_SUN_DIR);
     scene.add(shaft);
+    lightShafts.push(shaft);
   }
 
   const seededRand = mulberry32(42026);
@@ -413,6 +418,20 @@ export function buildDesertTrack(
     };
   };
 
+  const setLightShaftsSunDirection = (sunDir: THREE.Vector3) => {
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    const dir = sunDir.clone().normalize();
+    for (const shaft of lightShafts) {
+      shaft.quaternion.setFromUnitVectors(upAxis, dir);
+    }
+  };
+
+  const setLightShaftsVisible = (visible: boolean) => {
+    for (const shaft of lightShafts) {
+      shaft.visible = visible;
+    }
+  };
+
   const updateShaders = (timeSec: number) => {
     volumetricMat.uniforms.uTime.value = timeSec;
   };
@@ -428,6 +447,8 @@ export function buildDesertTrack(
     sampleGroundHeight,
     getClosestTrackT,
     setActiveCheckpoint,
+    setLightShaftsSunDirection,
+    setLightShaftsVisible,
     updateShaders,
   };
 }
