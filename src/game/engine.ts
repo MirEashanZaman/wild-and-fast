@@ -14,7 +14,7 @@ import {
   loadPolyHavenHDRI,
 } from './shaders';
 import { buildDesertTrack, type DesertTrack } from './track';
-import { AIRacer, PlayerVehicle, type VehicleInput } from './vehicle';
+import { AIRacer, getDistinctAIGlbUrls, PlayerVehicle, type VehicleInput } from './vehicle';
 import { DesertParticleSystem } from './particles';
 import { DesertTireTracks } from './tireTracks';
 import { DesertAudioEngine } from './audio';
@@ -482,12 +482,21 @@ export class DesertRacingEngine {
     );
 
     if (cfg.mode === 'race') {
-      const rivalSpecs: { id: string; name: string; vId: VehicleId; color: string; t: number; lane: number; speed: number }[] = [
-        { id: 'ai-1', name: 'Scorpion', vId: 'mirage-gt', color: '#0284c7', t: 0.996, lane: 2.9, speed: 45 },
-        { id: 'ai-2', name: 'Sandstorm', vId: 'baja-titan', color: '#dc2626', t: 0.986, lane: 2.9, speed: 42 },
-        { id: 'ai-3', name: 'Sidewinder', vId: 'dune-viper', color: '#16a34a', t: 0.982, lane: -2.8, speed: 39 },
+      const aiGlbs = getDistinctAIGlbUrls(cfg.vehicleId);
+      const glbColorMap: Record<string, string> = {
+        '/assets/cars/vehicle-truck-yellow.glb': '#f59e0b',
+        '/assets/cars/vehicle-truck-red.glb': '#ef4444',
+        '/assets/cars/vehicle-truck-green.glb': '#22c55e',
+        '/assets/cars/vehicle-truck-purple.glb': '#a855f7',
+      };
+      const rivalSpecs: { id: string; name: string; vId: VehicleId; t: number; lane: number; speed: number }[] = [
+        { id: 'ai-1', name: 'Scorpion', vId: 'mirage-gt', t: 0.996, lane: 2.9, speed: 45 },
+        { id: 'ai-2', name: 'Sandstorm', vId: 'baja-titan', t: 0.986, lane: 2.9, speed: 42 },
+        { id: 'ai-3', name: 'Sidewinder', vId: 'dune-viper', t: 0.982, lane: -2.8, speed: 39 },
       ];
-      for (const r of rivalSpecs) {
+      rivalSpecs.forEach((r, idx) => {
+        const glbUrl = aiGlbs[idx % aiGlbs.length];
+        const markerColor = glbColorMap[glbUrl] ?? '#38bdf8';
         this.aiRacers.push(
           new AIRacer(
             this.scene,
@@ -495,14 +504,15 @@ export class DesertRacingEngine {
             r.id,
             r.name,
             r.vId,
-            r.color,
+            markerColor,
             r.t,
             r.lane,
             r.speed,
-            cfg.totalLaps
+            cfg.totalLaps,
+            glbUrl
           )
         );
-      }
+      });
     }
   }
 
