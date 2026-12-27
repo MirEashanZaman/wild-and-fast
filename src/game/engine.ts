@@ -486,16 +486,17 @@ export class DesertRacingEngine {
       this.player.dispose(this.scene, this.world);
     }
     for (const ai of this.aiRacers) {
-      ai.dispose(this.scene);
+      ai.dispose(this.scene, this.world);
     }
     this.aiRacers = [];
 
-    const startT = 0.992;
+    // Spacious 2x2 staggered grid: ±3.4m lateral (6.8m apart), ~11m longitudinal between rows
+    const startT = 0.986;
     const startPt = this.track.curve.getPointAt(startT);
     const startTan = this.track.curve.getTangentAt(startT).normalize();
     const right = new THREE.Vector3().crossVectors(startTan, new THREE.Vector3(0, 1, 0)).normalize();
 
-    const playerPos = startPt.clone().addScaledVector(right, cfg.mode === 'race' ? -2.8 : 0);
+    const playerPos = startPt.clone().addScaledVector(right, cfg.mode === 'race' ? -3.4 : 0);
     this.player = new PlayerVehicle(
       this.scene,
       this.rapier,
@@ -508,15 +509,17 @@ export class DesertRacingEngine {
     if (cfg.mode === 'race') {
       const aiColors = getDistinctAILiveryColors(cfg.vehicleId);
       const rivalSpecs: { id: string; name: string; vId: VehicleId; t: number; lane: number; speed: number }[] = [
-        { id: 'ai-1', name: 'Scorpion', vId: 'mirage-gt', t: 0.996, lane: 2.9, speed: 45 },
-        { id: 'ai-2', name: 'Sandstorm', vId: 'baja-titan', t: 0.986, lane: 2.9, speed: 42 },
-        { id: 'ai-3', name: 'Sidewinder', vId: 'dune-viper', t: 0.982, lane: -2.8, speed: 39 },
+        { id: 'ai-1', name: 'Scorpion', vId: 'mirage-gt', t: 0.995, lane: 3.4, speed: 44 },
+        { id: 'ai-2', name: 'Sandstorm', vId: 'baja-titan', t: 0.977, lane: 3.4, speed: 41 },
+        { id: 'ai-3', name: 'Sidewinder', vId: 'dune-viper', t: 0.968, lane: -3.4, speed: 38 },
       ];
       rivalSpecs.forEach((r, idx) => {
         const liveryColor = aiColors[idx % aiColors.length];
         this.aiRacers.push(
           new AIRacer(
             this.scene,
+            this.rapier,
+            this.world,
             this.track,
             r.id,
             r.name,
@@ -628,17 +631,25 @@ export class DesertRacingEngine {
           : 0.72
         : 0;
 
-    // Fixed-timestep Rapier physics loop
+    // Fixed-timestep Rapier physics loop (Player + Physics-backed AI cars collide natively in Rapier!)
+    const preProgress = (this.lap - 1) + preClosest.t;
+    const allowAIDrive = this.phase === 'racing' || this.phase === 'finished';
     this.accumulator += dt;
     let steps = 0;
     while (this.accumulator >= fixedStep && steps < 4) {
       this.player.stepPhysics(input, fixedStep, allowDrive, sandDrag);
+      for (const ai of this.aiRacers) {
+        ai.stepPhysics(fixedStep, allowAIDrive, preProgress, this.raceTimeMs);
+      }
       this.world.step();
       this.accumulator -= fixedStep;
       steps++;
     }
 
     this.player.syncVisuals(dt);
+    for (const ai of this.aiRacers) {
+      ai.syncVisuals(dt);
+    }
 
     // Update race timers, checkpoints, drift score, boost pads, and AI
     const playerPos = this.player.getPosition();
@@ -782,10 +793,7 @@ export class DesertRacingEngine {
       }
     }
 
-    // Update AI Racers
-    for (const ai of this.aiRacers) {
-      ai.update(dt, this.phase === 'racing' || this.phase === 'finished', playerProgress, this.raceTimeMs);
-    }
+    // AI Racers are stepped inside the Rapier physics loop above!
 
     // Emit soft speed- and drift-dependent billowing desert dust & nitro sparks
     this.dustTimer += dt;
