@@ -409,35 +409,39 @@ export class DesertRacingEngine {
   private applyQualityPreset(preset: QualityPreset) {
     if (!this.renderer || !this.sunLight || !this.composer) return;
 
-    const maxDpr = preset === 'low' ? 1.0 : preset === 'medium' ? 1.5 : 2.0;
+    // Cap pixel ratio for 60 FPS on laptops (1.0 on Low/Med, 1.5 on High)
+    const maxDpr = preset === 'high' ? 1.5 : 1.0;
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
 
-    const shadowRes = preset === 'low' ? 1024 : 2048;
+    // Scale shadow map cost: 512 (Low) / 1024 (Med) / 2048 (High)
+    const shadowRes = preset === 'low' ? 512 : preset === 'medium' ? 1024 : 2048;
     if (this.sunLight.shadow.mapSize.width !== shadowRes) {
       this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
-    this.sunLight.shadow.radius = preset === 'low' ? 1.8 : preset === 'medium' ? 2.8 : 3.6;
+    this.sunLight.shadow.radius = preset === 'low' ? 1.5 : preset === 'medium' ? 2.2 : 3.2;
 
     this.bloomPass.enabled = preset !== 'low';
-    this.bloomPass.strength = preset === 'high' ? 0.30 : 0.22;
+    this.bloomPass.strength = preset === 'high' ? 0.28 : 0.20;
     this.motionBlurPass.enabled = this.motionBlurEnabled && preset !== 'low';
     if (!this.motionBlurPass.enabled) {
       this.motionBlurPass.uniforms.uStrength.value = 0;
     }
-    this.colorGradePass.enabled = true;
+    this.colorGradePass.enabled = preset !== 'low';
     this.colorGradePass.uniforms.uHeatStrength.value =
-      preset === 'low' ? 0.0 : preset === 'medium' ? 0.65 : 1.0;
+      preset === 'low' ? 0.0 : preset === 'medium' ? 0.55 : 0.95;
     this.scene.environmentIntensity = preset === 'low' ? 0.34 : preset === 'medium' ? 0.40 : 0.46;
 
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    // Half-resolution bloom on Medium cuts post-processing GPU cost by ~70%
+    const bloomScale = preset === 'high' ? 1.0 : 0.5;
+    this.bloomPass.setSize(Math.max(1, Math.floor(w * bloomScale)), Math.max(1, Math.floor(h * bloomScale)));
     this.particles?.setQuality(preset, dpr);
     this.track?.setLightShaftsVisible(preset !== 'low');
   }
@@ -559,11 +563,24 @@ export class DesertRacingEngine {
       this.updateSimulation(rawDt);
     }
 
-    try {
-      this.composer.render();
-    } catch {
+    if (this.quality === 'low') {
+      // Bypass EffectComposer completely on Low for maximum laptop FPS
       this.renderer.render(this.scene, this.camera);
+    } else {
+      try {
+        this.composer.render();
+      } catch {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
+
+    // Expose live render stats (draw calls & triangles) for inspection
+    (window as unknown as Record<string, unknown>).__WILD_FAST_STATS__ = {
+      fps: Math.round(this.fpsSmoothed),
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      quality: this.quality,
+    };
   };
 
   private updateSimulation(dt: number) {
@@ -931,7 +948,8 @@ export class DesertRacingEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer?.setSize(w, h);
-    this.bloomPass?.setSize(w, h);
+    const bloomScale = this.quality === 'high' ? 1.0 : 0.5;
+    this.bloomPass?.setSize(Math.max(1, Math.floor(w * bloomScale)), Math.max(1, Math.floor(h * bloomScale)));
   };
 
   private handleKeyDown = (e: KeyboardEvent) => {
