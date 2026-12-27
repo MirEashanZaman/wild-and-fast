@@ -6,6 +6,8 @@ export type CameraMode = 'chase' | 'far' | 'hood';
 
 export type RaceMode = 'race' | 'time-trial';
 
+export type QualityPreset = 'low' | 'medium' | 'high';
+
 export interface VehicleSpec {
   id: VehicleId;
   name: string;
@@ -167,6 +169,7 @@ export interface TelemetrySnapshot {
   totalRacers: number;
   wrongWay: boolean;
   cameraMode: CameraMode;
+  quality: QualityPreset;
   muted: boolean;
   racers: RacerMarker[];
   nextCheckpointPos: MinimapPoint;
