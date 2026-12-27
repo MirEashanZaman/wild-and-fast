@@ -876,17 +876,77 @@ function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
     });
 }
 
-/** Instanced Roadside Rally Pennant Flags (3 draw calls total instead of 88) */
+/** Instanced Dakar/Baja vertical feather rally flags (3 draw calls total, replaces flat square signs) */
 function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, roadWidth: number) {
   const up = new THREE.Vector3(0, 1, 0);
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#e4e4e7', roughness: 0.4 });
-  const flagOrange = new THREE.MeshStandardMaterial({ color: '#f97316', side: THREE.DoubleSide, roughness: 0.6 });
-  const flagAmber = new THREE.MeshStandardMaterial({ color: '#facc15', side: THREE.DoubleSide, roughness: 0.6 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.45, metalness: 0.6 });
 
-  const count = 44;
-  const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.08, 3.8, 6), poleMat, count);
+  const makeFeatherFlagMat = (primaryHex: string, stripeHex: string) => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 256);
+
+    // Tapered feather banner silhouette
+    ctx.beginPath();
+    ctx.moveTo(8, 248);
+    ctx.lineTo(8, 12);
+    ctx.quadraticCurveTo(92, 6, 118, 64);
+    ctx.quadraticCurveTo(116, 172, 72, 232);
+    ctx.lineTo(8, 248);
+    ctx.closePath();
+    ctx.clip();
+
+    ctx.fillStyle = primaryHex;
+    ctx.fillRect(0, 0, 128, 256);
+
+    // Motorsport diagonal racing stripes
+    ctx.fillStyle = stripeHex;
+    ctx.beginPath();
+    ctx.moveTo(0, 145);
+    ctx.lineTo(128, 95);
+    ctx.lineTo(128, 132);
+    ctx.lineTo(0, 182);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle fabric fold shading
+    const shade = ctx.createLinearGradient(0, 0, 128, 0);
+    shade.addColorStop(0, 'rgba(0,0,0,0.22)');
+    shade.addColorStop(0.5, 'rgba(255,255,255,0.08)');
+    shade.addColorStop(1, 'rgba(0,0,0,0.16)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, 128, 256);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({
+      map: tex,
+      alphaTest: 0.4,
+      side: THREE.DoubleSide,
+      roughness: 0.72,
+    });
+  };
+
+  const flagOrange = makeFeatherFlagMat('#ea580c', '#fef3c7');
+  const flagCrimson = makeFeatherFlagMat('#b91c1c', '#f59e0b');
+
+  // Gently waved vertical feather banner geometry (origin along pole edge)
+  const flagGeo = new THREE.PlaneGeometry(1.05, 2.75, 4, 6);
+  const posAttr = flagGeo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i) + 0.525; // shift so left edge attaches to pole
+    const y = posAttr.getY(i);
+    const waveZ = Math.sin(x * 3.8 + y * 1.4) * 0.14 * x;
+    posAttr.setXYZ(i, x, y, waveZ);
+  }
+  flagGeo.computeVertexNormals();
+
+  const count = 32;
+  const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.065, 4.3, 6), poleMat, count);
   const orangeMats: THREE.Matrix4[] = [];
-  const amberMats: THREE.Matrix4[] = [];
+  const crimsonMats: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
 
   for (let i = 0; i < count; i++) {
@@ -895,31 +955,31 @@ function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3,
     const tan = curve.getTangentAt(t).normalize();
     const right = new THREE.Vector3().crossVectors(tan, up).normalize();
     const side = i % 2 === 0 ? 1 : -1;
-    const fPos = pt.clone().addScaledVector(right, side * (roadWidth * 0.5 + 2.2));
+    const fPos = pt.clone().addScaledVector(right, side * (roadWidth * 0.5 + 2.4));
 
-    dummy.position.set(fPos.x, fPos.y + 1.9, fPos.z);
+    dummy.position.set(fPos.x, fPos.y + 2.1, fPos.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
     poleInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(fPos.x + right.x * side * 0.7, fPos.y + 3.2, fPos.z + right.z * side * 0.7);
-    dummy.lookAt(fPos.x + tan.x, fPos.y + 3.2, fPos.z + tan.z);
+    dummy.position.set(fPos.x, fPos.y + 2.85, fPos.z);
+    dummy.lookAt(fPos.x + right.x * side * 10, fPos.y + 2.85, fPos.z + right.z * side * 10);
     dummy.updateMatrix();
-    if (i % 3 === 0) amberMats.push(dummy.matrix.clone());
-    else orangeMats.push(dummy.matrix.clone());
+    if (i % 2 === 0) orangeMats.push(dummy.matrix.clone());
+    else crimsonMats.push(dummy.matrix.clone());
   }
   poleInst.instanceMatrix.needsUpdate = true;
   scene.add(poleInst);
 
-  const flagGeo = new THREE.PlaneGeometry(1.4, 0.75);
   const oInst = new THREE.InstancedMesh(flagGeo, flagOrange, orangeMats.length);
   orangeMats.forEach((m, idx) => oInst.setMatrixAt(idx, m));
   oInst.instanceMatrix.needsUpdate = true;
-  const aInst = new THREE.InstancedMesh(flagGeo, flagAmber, amberMats.length);
-  amberMats.forEach((m, idx) => aInst.setMatrixAt(idx, m));
-  aInst.instanceMatrix.needsUpdate = true;
-  scene.add(oInst, aInst);
+
+  const cInst = new THREE.InstancedMesh(flagGeo, flagCrimson, crimsonMats.length);
+  crimsonMats.forEach((m, idx) => cInst.setMatrixAt(idx, m));
+  cInst.instanceMatrix.needsUpdate = true;
+  scene.add(oInst, cInst);
 }
 
 /** Instanced Dakar rally corner chevron boards along sharp outside turns (2 draw calls total) */
