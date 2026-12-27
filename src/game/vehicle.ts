@@ -94,16 +94,24 @@ export interface SteeringConfig {
   highSpeedStartKmh: number;
   /** Speed (km/h) where minimum high-speed steering ratio is reached */
   highSpeedFullKmh: number;
-  /** Minimum steering lock ratio at top speed (e.g. 0.28 = 28% of max angle) */
+  /** Minimum steering lock ratio at top speed (e.g. 0.50 = 50% of max angle) */
   minHighSpeedSteerRatio: number;
   /** Exponential smoothing rate for wheel steering actuator (1/s, frame-rate independent) */
   wheelSteerSmoothRate: number;
-  /** Progressive lateral tire grip peak (prevents snappy spinouts) */
-  tireLateralGripPeak: number;
+  /** Front tire lateral grip peak (higher than rear for crisp turn-in without understeer) */
+  frontLateralGripPeak: number;
+  /** Rear tire lateral grip peak (balanced for planted cornering & smooth power-slides) */
+  rearLateralGripPeak: number;
   /** Lateral tire grip at high slip angles (keeps drifting smooth & controllable) */
   tireLateralGripSlide: number;
   /** Slip angle (degrees) for peak lateral grip (wider = smoother turn-in) */
   tirePeakSlipAngleDeg: number;
+  /** Smooth yaw-turn assist strength so steering feels responsive at all speeds */
+  turnYawAssist: number;
+  /** Smooth drift yaw authority when handbrake-drifting */
+  driftYawRate: number;
+  /** Maximum drift slip angle (radians) before gentle stabilization prevents spinouts */
+  driftMaxSlipRad: number;
   /** Frame-rate independent chase camera position follow rate (1/s) */
   cameraPosSmoothRate: number;
   /** Frame-rate independent chase camera look-target follow rate (1/s) */
@@ -112,18 +120,22 @@ export interface SteeringConfig {
   cameraHeadingSmoothRate: number;
 }
 
-/** Single tunable configuration for steering feel, tire grip progression & smooth camera follow */
+/** Single tunable configuration for steering feel, smooth drift, tire grip & chase camera */
 export const STEERING_CONFIG: SteeringConfig = {
-  steerRampRate: 3.6,
-  steerReturnRate: 5.2,
-  counterSteerMultiplier: 1.65,
-  highSpeedStartKmh: 45,
-  highSpeedFullKmh: 215,
-  minHighSpeedSteerRatio: 0.28,
-  wheelSteerSmoothRate: 12.0,
-  tireLateralGripPeak: 2.15,
-  tireLateralGripSlide: 1.52,
-  tirePeakSlipAngleDeg: 6.5,
+  steerRampRate: 4.8,
+  steerReturnRate: 6.2,
+  counterSteerMultiplier: 1.75,
+  highSpeedStartKmh: 75,
+  highSpeedFullKmh: 230,
+  minHighSpeedSteerRatio: 0.50,
+  wheelSteerSmoothRate: 13.5,
+  frontLateralGripPeak: 2.55,
+  rearLateralGripPeak: 1.95,
+  tireLateralGripSlide: 1.38,
+  tirePeakSlipAngleDeg: 6.0,
+  turnYawAssist: 1.65,
+  driftYawRate: 2.35,
+  driftMaxSlipRad: 0.48,
   cameraPosSmoothRate: 6.2,
   cameraTargetSmoothRate: 10.5,
   cameraHeadingSmoothRate: 5.0,
@@ -647,6 +659,7 @@ export class PlayerVehicle {
   private wasBoosting = false;
   private nitroTime = 0;
   private steerAxis = 0;
+  private driftBlend = 0;
   private wheelSpinAngles = [0, 0, 0, 0];
   private wheelOffsets: THREE.Vector3[];
 
@@ -690,8 +703,8 @@ export class PlayerVehicle {
     );
     bodySettings.mOverrideMassProperties = j.EOverrideMassProperties_CalculateInertia;
     bodySettings.mMassPropertiesOverride.mMass = this.spec.mass;
-    bodySettings.mLinearDamping = 0.08;
-    bodySettings.mAngularDamping = 0.65;
+    bodySettings.mLinearDamping = 0.06;
+    bodySettings.mAngularDamping = 0.45;
     bodySettings.mFriction = 0.35;
     bodySettings.mRestitution = 0.22;
     bodySettings.mMotionQuality = j.EMotionQuality_LinearCast; // CCD prevents tunneling at nitro speed!
@@ -793,20 +806,22 @@ export class PlayerVehicle {
       w.mWidth = this.spec.wheelWidth;
       w.mInertia = 1.4;
       w.mAngularDamping = 0.18;
-      w.mMaxSteerAngle = i < 2 ? this.spec.maxSteerAngle : 0;
+      w.mMaxSteerAngle = i < 2 ? Math.min(0.72, this.spec.maxSteerAngle * 1.32) : 0;
       w.mMaxBrakeTorque = i < 2 ? 2600 : 1900;
-      w.mMaxHandBrakeTorque = i < 2 ? 0 : 4800;
+      // Light rear handbrake torque so Space initiates a smooth slide instead of locking up like a full brake
+      w.mMaxHandBrakeTorque = i < 2 ? 0 : 420;
 
-      // Off-road knobby tire grip curves: progressive lateral plateau prevents snappy turns while keeping drifting fun
+      // Off-road knobby tire grip curves: higher front bite eliminates understeer; progressive rear allows smooth drifts
       w.mLongitudinalFriction.Clear();
       w.mLongitudinalFriction.AddPoint(0.0, 0.0);
-      w.mLongitudinalFriction.AddPoint(0.06, 2.2);
-      w.mLongitudinalFriction.AddPoint(0.25, 1.85);
+      w.mLongitudinalFriction.AddPoint(0.06, 2.25);
+      w.mLongitudinalFriction.AddPoint(0.25, 1.9);
 
+      const peakLat = i < 2 ? STEERING_CONFIG.frontLateralGripPeak : STEERING_CONFIG.rearLateralGripPeak;
       w.mLateralFriction.Clear();
       w.mLateralFriction.AddPoint(0.0, 0.0);
-      w.mLateralFriction.AddPoint(STEERING_CONFIG.tirePeakSlipAngleDeg, STEERING_CONFIG.tireLateralGripPeak);
-      w.mLateralFriction.AddPoint(14.0, STEERING_CONFIG.tireLateralGripPeak * 0.95);
+      w.mLateralFriction.AddPoint(STEERING_CONFIG.tirePeakSlipAngleDeg, peakLat);
+      w.mLateralFriction.AddPoint(14.0, peakLat * 0.94);
       w.mLateralFriction.AddPoint(28.0, STEERING_CONFIG.tireLateralGripSlide);
 
       vehicleSettings.mWheels.push_back(w);
@@ -858,6 +873,7 @@ export class PlayerVehicle {
 
     this.controller.SetDriverInput(0, 0, 1, 0);
     this.steerAxis = 0;
+    this.driftBlend = 0;
     this.currentSteer = 0;
     this.speedKmh = 0;
     this.forwardSpeedMs = 0;
@@ -948,9 +964,21 @@ export class PlayerVehicle {
     if (!wantsBoost && this.nitroVisual < 0.01) this.nitroVisual = 0;
 
     const maxSpeed = this.isBoosting ? this.spec.maxSpeedKmh * 1.24 : this.spec.maxSpeedKmh;
+    const wantsDrift =
+      allowDrive &&
+      input.handbrake &&
+      this.groundedWheels >= 2 &&
+      this.forwardSpeedMs > 6.5;
+
+    // Smooth drift engagement/release envelope (no abrupt brake-lock or snap!)
+    const driftAlpha = 1 - Math.exp(-(wantsDrift ? 8.5 : 6.0) * dt);
+    this.driftBlend = THREE.MathUtils.lerp(this.driftBlend, wantsDrift ? 1 : 0, driftAlpha);
+    if (!wantsDrift && this.driftBlend < 0.01) this.driftBlend = 0;
+
     let forwardInput = 0;
     let brakeInput = 0;
-    const handbrakeInput = allowDrive && input.handbrake ? 1 : 0;
+    // Only use full handbrake when nearly stopped/reversing; during a moving drift NEVER brake-lock the wheels!
+    const handbrakeInput = allowDrive && input.handbrake ? (wantsDrift ? 0 : 1.0) : 0;
 
     if (!allowDrive) {
       brakeInput = 1.0;
@@ -966,13 +994,58 @@ export class PlayerVehicle {
       } else if (this.speedKmh < 55) {
         forwardInput = -input.brake * 0.65;
       }
-    } else {
-      brakeInput = 0.06;
+    } else if (!wantsDrift) {
+      brakeInput = 0.05;
     }
 
     bi.ActivateBody(this.bodyId);
     // Jolt convention: +inRight turns right, so pass -this.currentSteer (+1 left -> -1 right)
     this.controller.SetDriverInput(forwardInput, -this.currentSteer, brakeInput, handbrakeInput);
+
+    // Smooth responsive steering yaw-assist + controlled rally power-slide drift physics
+    if (allowDrive && this.groundedWheels >= 2 && Math.abs(this.forwardSpeedMs) > 2.5) {
+      const dirSign = this.forwardSpeedMs >= 0 ? 1 : -1;
+      const curAng = this.body.GetAngularVelocity();
+      const speedTurnScale = THREE.MathUtils.clamp(Math.abs(this.forwardSpeedMs) / 14, 0.25, 1.0);
+      const steerAuth = this.currentSteer * dirSign * speedTurnScale;
+
+      // Target yaw rate blends normal responsive cornering with smooth drift rotation
+      const normalYawTarget = steerAuth * STEERING_CONFIG.turnYawAssist;
+      const driftYawTarget = steerAuth * STEERING_CONFIG.driftYawRate;
+      const targetYawRate = THREE.MathUtils.lerp(normalYawTarget, driftYawTarget, this.driftBlend);
+
+      const yawSmooth = 1 - Math.exp(-(this.driftBlend > 0.1 ? 6.5 : 8.5) * dt);
+      const nextYawRate = THREE.MathUtils.lerp(curAng.GetY(), targetYawRate, yawSmooth);
+
+      const newAng = new j.Vec3(curAng.GetX(), nextYawRate, curAng.GetZ());
+      bi.SetAngularVelocity(this.bodyId, newAng);
+      j.destroy(newAng);
+
+      // Smooth rally drift slide: preserve speed through the slide & blend controlled sideways slip
+      if (this.driftBlend > 0.05 && this.forwardSpeedMs > 6.0) {
+        const horizSpeed = Math.hypot(velVec.x, velVec.z);
+        // Gentle lateral slip angle up to driftMaxSlipRad: turning left (+steer) kicks tail right (+rightVec travel lag)
+        const desiredSlip = THREE.MathUtils.clamp(
+          this.currentSteer * STEERING_CONFIG.driftMaxSlipRad * this.driftBlend,
+          -STEERING_CONFIG.driftMaxSlipRad,
+          STEERING_CONFIG.driftMaxSlipRad
+        );
+        const cosS = Math.cos(desiredSlip);
+        const sinS = Math.sin(desiredSlip);
+        // Travel direction rotated slightly outward from car's nose = authentic rally tail-out slide!
+        const slideDirX = forwardVec.x * cosS + rightVec.x * sinS;
+        const slideDirZ = forwardVec.z * cosS + rightVec.z * sinS;
+        // Preserve full momentum through a powered drift (zero brake feel!)
+        const driftRetain = input.throttle > 0.1 ? 1.0 : 1 - 0.45 * dt;
+        const targetSpeed = horizSpeed * driftRetain;
+        const velAlpha = 1 - Math.exp(-5.8 * dt);
+        const nvx = THREE.MathUtils.lerp(velVec.x, slideDirX * targetSpeed, velAlpha);
+        const nvz = THREE.MathUtils.lerp(velVec.z, slideDirZ * targetSpeed, velAlpha);
+        const driftVel = new j.Vec3(nvx, velVec.y, nvz);
+        bi.SetLinearVelocity(this.bodyId, driftVel);
+        j.destroy(driftVel);
+      }
+    }
 
     // Extra desert rally nitro thrust impulse along forward vector
     if (this.isBoosting && this.groundedWheels >= 2 && this.speedKmh < maxSpeed) {
@@ -1039,9 +1112,8 @@ export class PlayerVehicle {
     this.isDrifting =
       allowDrive &&
       grounded >= 2 &&
-      this.forwardSpeedMs > 8.3 &&
-      absLat > 3.4 &&
-      slipRatio > 0.18;
+      this.forwardSpeedMs > 6.5 &&
+      ((absLat > 2.6 && slipRatio > 0.14) || (this.driftBlend > 0.25 && absLat > 1.8));
 
     // Live RPM & gear directly from Jolt's simulated engine & 6-speed transmission!
     const engine = this.controller.GetEngine();
