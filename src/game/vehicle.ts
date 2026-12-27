@@ -12,11 +12,17 @@ const GLB_URLS: Record<VehicleId, string> = {
   'mirage-gt': '/assets/cars/vehicle-truck-purple.glb',
 };
 
-const AI_GLB_URLS: Record<string, string> = {
-  'ai-1': '/assets/cars/vehicle-truck-green.glb',
-  'ai-2': '/assets/cars/vehicle-truck-red.glb',
-  'ai-3': '/assets/cars/vehicle-truck-purple.glb',
-};
+const ALL_CAR_GLB_URLS = [
+  '/assets/cars/vehicle-truck-yellow.glb',
+  '/assets/cars/vehicle-truck-red.glb',
+  '/assets/cars/vehicle-truck-green.glb',
+  '/assets/cars/vehicle-truck-purple.glb',
+];
+
+export function getDistinctAIGlbUrls(playerVehicleId: VehicleId): string[] {
+  const playerUrl = GLB_URLS[playerVehicleId];
+  return ALL_CAR_GLB_URLS.filter((u) => u !== playerUrl);
+}
 
 const gltfLoader = new GLTFLoader();
 const glbCache = new Map<string, Promise<THREE.Group>>();
@@ -105,22 +111,17 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   const glbOffsetY = -0.36;
   const glbUrl = overrideGlbUrl ?? GLB_URLS[spec.id];
 
-  // Shared high-craft PBR materials for accessories & suspension
-  const glassMat = applyFresnelEffect(
-    new THREE.MeshPhysicalMaterial({
-      color: '#0c1624',
-      roughness: 0.05,
-      metalness: 0.18,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      envMapIntensity: 2.2,
-      transparent: true,
-      opacity: 0.84,
-    }),
-    '#fde68a',
-    2.6,
-    0.72
-  );
+  // Shared high-craft PBR materials for glass, lights, and metallic suspension
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#09111d',
+    roughness: 0.06,
+    metalness: 0.12,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.25,
+    transparent: true,
+    opacity: 0.86,
+  });
   const headlightMat = new THREE.MeshStandardMaterial({
     color: '#fef9c3',
     emissive: '#fef08a',
@@ -313,7 +314,7 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   // Load real Kenney GLB model asynchronously & upgrade materials to glossy clearcoat paint
   loadCarGLB(glbUrl)
     .then((glbScene) => {
-      // Upgrade GLB materials to glossy clearcoat MeshPhysicalMaterial + Fresnel
+      // Upgrade GLB materials while preserving colormap.png (paint, black tires, dark metal underside)
       glbScene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -322,31 +323,43 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
 
           const srcMat = mesh.material as THREE.MeshStandardMaterial;
           if (srcMat && srcMat.isMeshStandardMaterial) {
-            const isWheelMesh = mesh.name.toLowerCase().includes('wheel');
+            const lowerName = mesh.name.toLowerCase();
+            const isWheelMesh = lowerName.includes('wheel');
+            const isUnderside = lowerName.includes('underside');
             if (srcMat.map) {
               srcMat.map.colorSpace = THREE.SRGBColorSpace;
+              srcMat.map.anisotropy = 8;
+              srcMat.map.needsUpdate = true;
             }
             if (isWheelMesh) {
               mesh.material = new THREE.MeshStandardMaterial({
                 map: srcMat.map,
-                color: srcMat.color,
-                roughness: 0.78,
-                metalness: 0.15,
+                color: '#d4d4d8',
+                roughness: 0.88,
+                metalness: 0.12,
+                envMapIntensity: 0.45,
+              });
+            } else if (isUnderside) {
+              mesh.material = new THREE.MeshStandardMaterial({
+                color: '#27272a',
+                roughness: 0.52,
+                metalness: 0.78,
+                envMapIntensity: 0.8,
               });
             } else {
               mesh.material = applyFresnelEffect(
                 new THREE.MeshPhysicalMaterial({
                   map: srcMat.map,
-                  color: srcMat.color,
-                  roughness: 0.2,
-                  metalness: 0.26,
-                  clearcoat: 1.0,
-                  clearcoatRoughness: 0.08,
-                  envMapIntensity: 1.55,
+                  color: '#ffffff',
+                  roughness: 0.26,
+                  metalness: 0.18,
+                  clearcoat: 0.9,
+                  clearcoatRoughness: 0.12,
+                  envMapIntensity: 0.95,
                 }),
-                '#ffe2ad',
-                3.5,
-                0.42
+                '#ffd9a0',
+                4.2,
+                0.18
               );
             }
           }
@@ -788,7 +801,8 @@ export class AIRacer {
     startT: number,
     laneOffset: number,
     baseMaxSpeed: number,
-    totalLaps: number
+    totalLaps: number,
+    overrideGlbUrl?: string
   ) {
     this.id = id;
     this.name = name;
@@ -800,7 +814,7 @@ export class AIRacer {
     this.totalLaps = totalLaps;
 
     const spec = VEHICLE_SPECS[vehicleId];
-    this.meshBundle = buildCarMesh(spec, AI_GLB_URLS[id] ?? GLB_URLS[vehicleId]);
+    this.meshBundle = buildCarMesh(spec, overrideGlbUrl ?? GLB_URLS[vehicleId]);
     scene.add(this.meshBundle.root);
 
     const isTruck = vehicleId === 'baja-titan';
