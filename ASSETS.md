@@ -4,7 +4,7 @@ All external assets used in **WILD & FAST** are verified open-licensed (CC0 / MI
 
 | Step | Asset | File(s) | Source | Author(s) | License |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 — Lighting | Evening Road 01 (Pure Sky) 1K HDRI | `public/assets/hdri/evening_road_01_puresky_1k.hdr` | [Poly Haven](https://polyhaven.com/a/evening_road_01_puresky) | Sergej Majboroda (Original), Jarod Guest (Sky Edits) | CC0 1.0 Universal (Public Domain) |
+| 1 — Lighting | Syferfontein 1d Clear (Pure Sky) 1K HDRI | `public/assets/hdri/syferfontein_1d_clear_puresky_1k.hdr` | [Poly Haven](https://polyhaven.com/a/syferfontein_1d_clear_puresky) | Greg Zaal (Original), Jarod Guest (Sky Edits) | CC0 1.0 Universal (Public Domain) |
 | 2 — Terrain | Aerial Sand (1K Diffuse, Normal, Roughness) | `public/assets/textures/aerial_sand_{diff,nor,rough}_1k.jpg` | [Poly Haven](https://polyhaven.com/a/aerial_sand) | Rob Tuytel | CC0 1.0 Universal (Public Domain) |
 | 2 — Terrain | Coast Sand 01 (1K Diffuse, Normal, Roughness) | `public/assets/textures/coast_sand_01_{diff,nor,rough}_1k.jpg` | [Poly Haven](https://polyhaven.com/a/coast_sand_01) | Rob Tuytel | CC0 1.0 Universal (Public Domain) |
 | 2 — Terrain | Cracked Red Ground (1K Diffuse, Normal, Roughness) | `public/assets/textures/cracked_red_ground_{diff,nor,rough}_1k.jpg` | [Poly Haven](https://polyhaven.com/a/cracked_red_ground) | Amal Kumar | CC0 1.0 Universal (Public Domain) |
