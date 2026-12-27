@@ -3,8 +3,14 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createDesertSkyDome } from './textures';
+import {
+  createColorGradePass,
+  createDesertHDRIEnvironment,
+  createMotionBlurPass,
+} from './shaders';
 import { buildDesertTrack, type DesertTrack } from './track';
 import { AIRacer, PlayerVehicle, type VehicleInput } from './vehicle';
 import { DesertParticleSystem } from './particles';
@@ -53,6 +59,9 @@ export class DesertRacingEngine {
   private renderer!: THREE.WebGLRenderer;
   private composer!: EffectComposer;
   private bloomPass!: UnrealBloomPass;
+  private motionBlurPass!: ShaderPass;
+  private colorGradePass!: ShaderPass;
+  private disposeHDRI: (() => void) | null = null;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private sunLight!: THREE.DirectionalLight;
@@ -124,10 +133,15 @@ export class DesertRacingEngine {
     this.renderer.toneMappingExposure = 1.06;
     this.container.appendChild(this.renderer.domElement);
 
-    // 2. Scene & Volumetric Desert Haze Atmosphere
+    // 2. Scene, HDRI Sky IBL Environment & Volumetric Desert Haze Atmosphere
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#e4b078', 0.0022);
     this.scene.add(createDesertSkyDome());
+
+    const hdri = createDesertHDRIEnvironment(this.renderer);
+    this.scene.environment = hdri.envMap;
+    this.scene.environmentIntensity = 0.85;
+    this.disposeHDRI = hdri.dispose;
 
     this.camera = new THREE.PerspectiveCamera(
       64,
@@ -157,13 +171,18 @@ export class DesertRacingEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Post-Processing Pipeline: RenderPass -> Emissive UnrealBloomPass -> ACES Filmic OutputPass
+    // Post-Processing Pipeline:
+    // RenderPass -> Emissive UnrealBloomPass -> Velocity MotionBlurPass -> Desert ColorGradePass -> ACES Filmic OutputPass
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.38, 0.55, 0.88);
     this.composer.addPass(this.bloomPass);
+    this.motionBlurPass = createMotionBlurPass();
+    this.composer.addPass(this.motionBlurPass);
+    this.colorGradePass = createColorGradePass();
+    this.composer.addPass(this.colorGradePass);
     this.composer.addPass(new OutputPass());
 
     // 3. Rapier Physics World
@@ -495,7 +514,19 @@ export class DesertRacingEngine {
         }
       }
     }
-    this.particles.update(dt);
+    this.particles.update(dt, playerPos);
+
+    // Drive radial velocity Motion Blur from player speed & nitro boost
+    const targetBlur =
+      this.phase === 'racing'
+        ? THREE.MathUtils.clamp((this.player.speedKmh - 75) / 145, 0, 1) * 0.65 +
+          (this.player.isBoosting ? 0.42 : 0)
+        : 0;
+    this.motionBlurPass.uniforms.uStrength.value = THREE.MathUtils.lerp(
+      this.motionBlurPass.uniforms.uStrength.value,
+      targetBlur,
+      Math.min(1, dt * 8)
+    );
 
     // Move directional sun shadow frustum with the player for razor-sharp shadows everywhere
     this.sunLight.position.set(playerPos.x + 55, playerPos.y + 68, playerPos.z - 65);
@@ -684,6 +715,7 @@ export class DesertRacingEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     this.audio.dispose();
     this.particles?.dispose(this.scene);
+    this.disposeHDRI?.();
     this.renderer?.dispose();
     if (this.renderer?.domElement && this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
