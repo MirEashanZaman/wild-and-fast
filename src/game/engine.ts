@@ -247,6 +247,7 @@ export class DesertRacingEngine {
     this.track = buildDesertTrack(this.scene, this.rapier, this.world);
     this.tireTracks = new DesertTireTracks(this.scene);
     this.particles = new DesertParticleSystem(this.scene);
+    this.particles.setQuality(this.quality, this.renderer.getPixelRatio());
 
     // 5. Spawn Initial Preview Vehicle on the Starting Grid
     this.spawnRacers(this.config);
@@ -373,6 +374,7 @@ export class DesertRacingEngine {
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
+    this.particles?.setQuality(preset, dpr);
   }
 
   public toggleMute() {
@@ -592,28 +594,39 @@ export class DesertRacingEngine {
       ai.update(dt, this.phase === 'racing' || this.phase === 'finished', playerProgress, this.raceTimeMs);
     }
 
-    // Emit desert dust & nitro particles
+    // Emit soft speed- and drift-dependent billowing desert dust & nitro sparks
     this.dustTimer += dt;
-    if (this.dustTimer > 0.032) {
+    const speedNorm = THREE.MathUtils.clamp((this.player.speedKmh - 12) / 150, 0, 1);
+    const driftNorm = this.player.isDrifting
+      ? THREE.MathUtils.clamp(Math.abs(this.player.lateralSpeedMs) / 10, 0.45, 1)
+      : 0;
+    const emitInterval = THREE.MathUtils.lerp(0.055, 0.018, Math.max(speedNorm, driftNorm));
+
+    if (this.dustTimer >= emitInterval) {
       this.dustTimer = 0;
-      if (this.player.speedKmh > 18 && this.player.groundedWheels >= 2) {
+      if (speedNorm > 0.02 && this.player.groundedWheels >= 2) {
         const fwd = this.player.getForwardVector();
-        const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
-        const rearL = playerPos.clone().addScaledVector(fwd, -1.7).addScaledVector(right, -0.95);
-        const rearR = playerPos.clone().addScaledVector(fwd, -1.7).addScaledVector(right, 0.95);
-        rearL.y -= 0.15;
-        rearR.y -= 0.15;
-        this.particles.emitDust(rearL, this.player.isDrifting);
-        this.particles.emitDust(rearR, this.player.isDrifting);
+        const backDir = fwd.clone().negate();
+
+        // Emit directly behind grounded rear wheels (and front wheels during heavy drifts!)
+        const wheelIndices = driftNorm > 0.4 ? [0, 1, 2, 3] : [2, 3];
+        for (const wi of wheelIndices) {
+          const contact = this.player.getWheelContactWorld(wi);
+          if (contact.grounded) {
+            const wDrift = wi >= 2 ? driftNorm : driftNorm * 0.55;
+            this.particles.emitDust(contact.pos, speedNorm, wDrift, backDir);
+          }
+        }
         if (this.player.isBoosting) {
           const exhaust = playerPos.clone().addScaledVector(fwd, -2.35);
-          this.particles.emitNitro(exhaust, fwd.clone().negate());
+          this.particles.emitNitro(exhaust, backDir);
         }
       }
-      // Subtle AI dust trails
+      // Soft trailing dust behind moving AI rivals
       for (const ai of this.aiRacers) {
-        if (ai.speedMs > 12) {
-          this.particles.emitDust(ai.position.clone().add(new THREE.Vector3(0, -0.25, 0)), false);
+        const aiSpeedNorm = THREE.MathUtils.clamp((ai.speedMs * 3.6 - 18) / 150, 0, 0.75);
+        if (aiSpeedNorm > 0.05) {
+          this.particles.emitDust(ai.position.clone().add(new THREE.Vector3(0, -0.22, 0)), aiSpeedNorm, 0);
         }
       }
     }
