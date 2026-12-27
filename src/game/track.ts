@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type RAPIER from '@dimforge/rapier3d-compat';
+import type { JoltPhysicsWorld } from './physics';
 import {
   createBoostPadTexture,
   createCheckeredBannerTexture,
@@ -122,8 +122,7 @@ export interface DesertTrack {
  */
 export function buildDesertTrack(
   scene: THREE.Scene,
-  rapier: typeof RAPIER,
-  world: RAPIER.World
+  world: JoltPhysicsWorld
 ): DesertTrack {
   const roadWidth = 17;
 
@@ -260,10 +259,7 @@ export function buildDesertTrack(
 
   const vertices = new Float32Array(posAttr.array);
   const indices = new Uint32Array(terrainGeo.index!.array);
-  const terrainColliderDesc = rapier.ColliderDesc.trimesh(vertices, indices)
-    .setFriction(1.1)
-    .setRestitution(0.05);
-  world.createCollider(terrainColliderDesc);
+  world.addStaticTrimesh(vertices, indices, 1.05, 0.04);
 
   // 2. Rally Road Ribbon Mesh with Full PBR (Normal + Roughness + AO)
   const roadSegs = 360;
@@ -343,28 +339,11 @@ export function buildDesertTrack(
     radius: number,
     kind: ObstacleCollider['kind']
   ) => {
-    const desc = rapier.ColliderDesc.cylinder(halfHeight, radius)
-      .setTranslation(x, y, z)
-      .setFriction(0.45)
-      .setRestitution(0.22);
-    world.createCollider(desc);
+    world.addStaticCylinder(x, y, z, halfHeight, radius, 0.45, 0.22);
     obstacles.push({ x, y, z, radius, halfHeight, kind });
 
     const mat = kind === 'palm' ? debugMatPalm : kind === 'gate' ? debugMatGate : debugMatMesa;
     const dbg = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, halfHeight * 2, 10), mat);
-    dbg.position.set(x, y, z);
-    debugGroup.add(dbg);
-  };
-
-  const addBallCollider = (x: number, y: number, z: number, radius: number) => {
-    const desc = rapier.ColliderDesc.ball(radius)
-      .setTranslation(x, y, z)
-      .setFriction(0.5)
-      .setRestitution(0.2);
-    world.createCollider(desc);
-    obstacles.push({ x, y, z, radius, halfHeight: radius, kind: 'rock' });
-
-    const dbg = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), debugMatRock);
     dbg.position.set(x, y, z);
     debugGroup.add(dbg);
   };
@@ -380,12 +359,7 @@ export function buildDesertTrack(
     kind: ObstacleCollider['kind']
   ) => {
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
-    const desc = rapier.ColliderDesc.cuboid(hx, hy, hz)
-      .setTranslation(x, y, z)
-      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-      .setFriction(0.45)
-      .setRestitution(0.25);
-    world.createCollider(desc);
+    world.addStaticBox(x, y, z, hx, hy, hz, yawRad, 0.45, 0.25);
     obstacles.push({ x, y, z, radius: hx, halfHeight: hy, kind });
 
     const dbg = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2), debugMatGate);
