@@ -395,13 +395,13 @@ export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial
         float wSandB = smoothstep(0.30, 0.72, macroPatch) * (1.0 - wRed);
         float wSandA = max(0.0, 1.0 - wRed - wSandB);
 
-        vec3 colA = mix(texture2D(uSandADiff, uvFineA).rgb, texture2D(uSandADiff, uvCoarseA).rgb, 0.46);
-        vec3 colB = texture2D(uSandBDiff, uvB).rgb * vec3(1.05, 0.96, 0.85);
-        vec3 colC = texture2D(uRedDiff, uvC).rgb * vec3(1.08, 0.94, 0.84);
+        vec3 colA = mix(texture2D(uSandADiff, uvFineA).rgb, texture2D(uSandADiff, uvCoarseA).rgb, 0.46) * vec3(0.86, 0.64, 0.38);
+        vec3 colB = texture2D(uSandBDiff, uvB).rgb * vec3(0.88, 0.68, 0.42);
+        vec3 colC = texture2D(uRedDiff, uvC).rgb * vec3(0.92, 0.64, 0.42);
 
         vec3 blendedAlbedo = colA * wSandA + colB * wSandB + colC * wRed;
-        // Subtle macro desert dune tint variation so vast dunes look natural from afar
-        blendedAlbedo *= (0.87 + 0.24 * microPatch);
+        // Subtle macro desert dune tint variation so vast dunes look rich golden-tan
+        blendedAlbedo *= (0.86 + 0.22 * microPatch);
         diffuseColor.rgb *= blendedAlbedo;
         `
       )
@@ -493,10 +493,10 @@ export function createColorGradePass(): ShaderPass {
       tDiffuse: { value: null },
       uTime: { value: 0.0 },
       uHeatStrength: { value: 0.75 },
-      uExposure: { value: 1.02 },
-      uContrast: { value: 1.07 },
-      uSaturation: { value: 1.13 },
-      uVignette: { value: 0.26 },
+      uExposure: { value: 0.98 },
+      uContrast: { value: 1.06 },
+      uSaturation: { value: 1.12 },
+      uVignette: { value: 0.22 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -531,24 +531,25 @@ export function createColorGradePass(): ShaderPass {
         }
 
         vec4 tex = texture2D(tDiffuse, clamp(sampleUv, 0.001, 0.999));
-        vec3 col = tex.rgb * uExposure;
+        // Linear-space safe color grading (OutputPass handles single ACES tone mapping + sRGB)
+        vec3 col = max(tex.rgb * uExposure, 0.0);
 
-        // Split-tone desert grade: cool slate-indigo shadows, warm golden-amber highlights
+        // Linear-safe contrast curve (deepens shadows without lifting black level)
+        col = pow(col, vec3(uContrast));
+
+        // Subtle warm golden-hour tint in highlights, crisp shadows
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        vec3 shadowTint = vec3(0.94, 0.97, 1.05);
-        vec3 highlightTint = vec3(1.06, 1.01, 0.93);
-        col *= mix(shadowTint, highlightTint, smoothstep(0.15, 0.85, luma));
+        vec3 shadowTint = vec3(0.95, 0.96, 1.03);
+        vec3 highlightTint = vec3(1.05, 1.00, 0.92);
+        col *= mix(shadowTint, highlightTint, smoothstep(0.08, 0.65, luma));
 
         // Saturation lift
         vec3 gray = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
         col = mix(gray, col, uSaturation);
 
-        // Gentle filmic S-curve contrast
-        col = (col - 0.5) * uContrast + 0.5;
-
-        // Cinematic lens vignette
+        // Subtle cinematic lens vignette
         float d = length(vUv - 0.5);
-        float vig = 1.0 - smoothstep(0.44, 0.94, d) * uVignette;
+        float vig = 1.0 - smoothstep(0.46, 0.96, d) * uVignette;
         col *= vig;
 
         gl_FragColor = vec4(max(col, 0.0), tex.a);
