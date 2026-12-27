@@ -139,6 +139,7 @@ export class DesertRacingEngine {
   private onShoulder = false;
   private offTrack = false;
   private offTrackTimer = 0;
+  private stuckTimer = 0;
   private lastValidTrackPos = new THREE.Vector3();
   private lastValidTrackTan = new THREE.Vector3(0, 0, -1);
   private eventCounter = 0;
@@ -338,6 +339,7 @@ export class DesertRacingEngine {
     this.onShoulder = false;
     this.offTrack = false;
     this.offTrackTimer = 0;
+    this.stuckTimer = 0;
     this.lastValidTrackPos.copy(this.track.startPosition);
     this.lastValidTrackTan.copy(this.track.startTangent);
     this.lastEvent = null;
@@ -469,6 +471,9 @@ export class DesertRacingEngine {
     if (this.phase !== 'racing') return;
     const closest = this.track.getClosestTrackT(this.player.getPosition());
     this.player.resetTo(closest.point, closest.tangent);
+    this.stuckTimer = 0;
+    this.offTrack = false;
+    this.offTrackTimer = 0;
   }
 
   public setTouchInput(partial: Partial<VehicleInput>) {
@@ -642,6 +647,17 @@ export class DesertRacingEngine {
 
     if (this.phase === 'racing') {
       this.raceTimeMs += dt * 1000;
+
+      // Auto-reset if stuck (throttle held while speed stays near 0 for 2 seconds)
+      if (input.throttle > 0.25 && this.player.speedKmh < 3.5) {
+        this.stuckTimer += dt;
+        if (this.stuckTimer >= 2.0) {
+          this.resetVehicleOnTrack();
+          this.pushEvent('checkpoint', 'UNSTUCK — RESET TO TRACK');
+        }
+      } else {
+        this.stuckTimer = 0;
+      }
 
       // Auto-clear transient HUD event toasts (e.g. DRIFT +93) after 2 seconds
       if (this.eventTimer > 0) {
