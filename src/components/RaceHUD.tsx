@@ -16,6 +16,7 @@ interface RaceHUDProps {
   telemetry: TelemetrySnapshot;
   minimapPoints: MinimapPoint[];
   onCycleCamera: () => void;
+  onCycleQuality: () => void;
   onResetVehicle: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
@@ -25,6 +26,7 @@ export function RaceHUD({
   telemetry,
   minimapPoints,
   onCycleCamera,
+  onCycleQuality,
   onResetVehicle,
   onToggleMute,
   onTogglePause,
@@ -134,6 +136,13 @@ export function RaceHUD({
           </div>
 
           <div className="pointer-events-auto flex flex-col gap-1.5 sm:flex-row">
+            <button
+              onClick={onCycleQuality}
+              title="Cycle Graphics Quality (Low / Med / High)"
+              className="hud-panel flex h-10 cursor-pointer items-center justify-center rounded-xl px-2.5 font-mono text-[11px] font-bold tracking-wider text-amber-300 uppercase transition hover:border-amber-400/60"
+            >
+              {telemetry.quality === 'medium' ? 'MED' : telemetry.quality.toUpperCase()}
+            </button>
             <IconButton onClick={onCycleCamera} title="Switch Camera (C)">
               <Camera className="h-4 w-4" />
             </IconButton>
