@@ -14,11 +14,13 @@ interface MainMenuProps {
   config: RaceConfig;
   bestTimes: BestTimeEntry[];
   quality: QualityPreset;
+  motionBlurEnabled: boolean;
   muted: boolean;
   onSelectVehicle: (id: VehicleId) => void;
   onChangeMode: (mode: RaceMode) => void;
   onChangeLaps: (laps: number) => void;
   onChangeQuality: (quality: QualityPreset) => void;
+  onToggleMotionBlur: () => void;
   onToggleMute: () => void;
   onStart: () => void;
 }
@@ -29,11 +31,13 @@ export function MainMenu({
   config,
   bestTimes,
   quality,
+  motionBlurEnabled,
   muted,
   onSelectVehicle,
   onChangeMode,
   onChangeLaps,
   onChangeQuality,
+  onToggleMotionBlur,
   onToggleMute,
   onStart,
 }: MainMenuProps) {
@@ -202,10 +206,10 @@ export function MainMenu({
               </div>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-black/25 px-3 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2">
               <span className="flex items-center gap-1.5 text-xs font-medium text-amber-100/80">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-                Graphics Quality
+                Graphics
               </span>
               <div className="flex items-center gap-1.5">
                 {(['low', 'medium', 'high'] as const).map((q) => (
@@ -221,6 +225,17 @@ export function MainMenu({
                     {q === 'medium' ? 'Med' : q}
                   </button>
                 ))}
+                <button
+                  onClick={onToggleMotionBlur}
+                  title="Toggle High-Speed Motion Blur"
+                  className={`ml-1 cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold uppercase transition ${
+                    motionBlurEnabled && quality !== 'low'
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                      : 'border-white/10 bg-white/5 text-amber-100/50 hover:bg-white/10'
+                  }`}
+                >
+                  Blur {motionBlurEnabled && quality !== 'low' ? 'ON' : 'OFF'}
+                </button>
               </div>
             </div>
 
