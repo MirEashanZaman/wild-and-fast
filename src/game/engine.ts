@@ -632,7 +632,7 @@ export class DesertRacingEngine {
         : 0;
 
     // Fixed-timestep Rapier physics loop (Player + Physics-backed AI cars collide natively in Rapier!)
-    const preProgress = (this.lap - 1) + preClosest.t;
+    const preProgress = this.computePlayerProgress(preClosest.t);
     const allowAIDrive = this.phase === 'racing' || this.phase === 'finished';
     this.accumulator += dt;
     let steps = 0;
@@ -654,7 +654,6 @@ export class DesertRacingEngine {
     // Update race timers, checkpoints, drift score, boost pads, and AI
     const playerPos = this.player.getPosition();
     const closest = this.track.getClosestTrackT(playerPos);
-    const playerProgress = (this.lap - 1) + closest.t;
 
     if (this.phase === 'racing') {
       this.raceTimeMs += dt * 1000;
@@ -722,7 +721,6 @@ export class DesertRacingEngine {
       );
 
       // Track limits: record last safe on-track position; sandy shoulder slows; >18m off shoulder triggers 3s reset
-      const shoulderLimit = this.track.roadWidth * 0.5 + 8;
       const offTrackLimit = this.track.roadWidth * 0.5 + 18;
       this.onShoulder = closest.distance > this.track.roadWidth * 0.5 && closest.distance <= offTrackLimit;
 
@@ -748,7 +746,6 @@ export class DesertRacingEngine {
         this.offTrack = false;
         this.offTrackTimer = 0;
       }
-      void shoulderLimit;
 
       // Strict sequential checkpoint check (skipping checkpoints never counts toward a lap)
       const targetCp = this.track.checkpoints[this.nextCheckpoint];
@@ -947,6 +944,13 @@ export class DesertRacingEngine {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Signed continuous race progress (handles starting grid t ≈ 0.97..0.995 before crossing t = 0 cleanly) */
+  private computePlayerProgress(splineT: number): number {
+    const adjustedT =
+      this.lap === 1 && this.checkpointsPassed === 0 && splineT > 0.85 ? splineT - 1 : splineT;
+    return (this.lap - 1) + adjustedT;
+  }
+
   private emitTelemetry() {
     if (this.disposed || !this.player || !this.track) return;
     const pos = this.player.getPosition();
@@ -957,7 +961,7 @@ export class DesertRacingEngine {
       this.player.speedKmh > 12 &&
       fwd.dot(closest.tangent) < -0.35;
 
-    const playerProgress = (this.lap - 1) + closest.t;
+    const playerProgress = this.computePlayerProgress(closest.t);
     const racers: RacerMarker[] = [
       {
         id: 'player',
@@ -1073,9 +1077,22 @@ export class DesertRacingEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
     this.audio.dispose();
+    if (this.player && this.world) {
+      this.player.dispose(this.scene, this.world);
+    }
+    if (this.world) {
+      for (const ai of this.aiRacers) {
+        ai.dispose(this.scene, this.world);
+      }
+      this.aiRacers = [];
+      this.world.free();
+    }
     this.tireTracks?.dispose(this.scene);
     this.particles?.dispose(this.scene);
     this.disposeHDRI?.();
+    this.sunLight?.shadow?.map?.dispose();
+    this.bloomPass?.dispose();
+    this.composer?.dispose();
     this.renderer?.dispose();
     if (this.renderer?.domElement && this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
