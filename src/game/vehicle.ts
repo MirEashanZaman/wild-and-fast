@@ -1,9 +1,34 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { VEHICLE_SPECS, type VehicleId, type VehicleSpec } from './types';
 import type { DesertTrack } from './track';
 import { applyFresnelEffect } from './shaders';
 import { createContactAOTexture } from './textures';
+
+const GLB_URLS: Record<VehicleId, string> = {
+  'dune-viper': '/assets/cars/vehicle-truck-yellow.glb',
+  'baja-titan': '/assets/cars/vehicle-truck-red.glb',
+  'mirage-gt': '/assets/cars/vehicle-truck-purple.glb',
+};
+
+const AI_GLB_URLS: Record<string, string> = {
+  'ai-1': '/assets/cars/vehicle-truck-green.glb',
+  'ai-2': '/assets/cars/vehicle-truck-red.glb',
+  'ai-3': '/assets/cars/vehicle-truck-purple.glb',
+};
+
+const gltfLoader = new GLTFLoader();
+const glbCache = new Map<string, Promise<THREE.Group>>();
+
+function loadCarGLB(url: string): Promise<THREE.Group> {
+  let cached = glbCache.get(url);
+  if (!cached) {
+    cached = gltfLoader.loadAsync(url).then((gltf) => gltf.scene);
+    glbCache.set(url, cached);
+  }
+  return cached.then((scene) => scene.clone(true));
+}
 
 let sharedContactAOTex: THREE.CanvasTexture | null = null;
 function getContactAOTexture(): THREE.CanvasTexture {
@@ -21,200 +46,126 @@ export interface VehicleInput {
   boost: boolean;
 }
 
+export interface SuspensionVisual {
+  strutPivot: THREE.Group;
+  coilSpring: THREE.Mesh;
+  lowerArm: THREE.Mesh;
+  upperArm: THREE.Mesh;
+  chassisAnchor: THREE.Vector3;
+}
+
 export interface WheelVisual {
   pivot: THREE.Group;
   spinGroup: THREE.Group;
+  suspension: SuspensionVisual;
 }
 
 export interface CarMeshBundle {
   root: THREE.Group;
+  bodyGroup: THREE.Group;
   wheels: WheelVisual[];
   brakeLights: THREE.MeshStandardMaterial;
   nitroFlames: THREE.Mesh[];
 }
 
 /**
- * Builds stylized Kenney/Quaternius-inspired 3D desert rally vehicles
+ * Builds a detailed off-road desert rally car using Kenney's GLB off-road truck models
+ * upgraded with glossy clearcoat paint, reflective tinted glass, spinning/steering GLB wheels,
+ * and real animated visible coilover shocks + A-arm suspension.
  * (+Z is forward, +Y is up, +X is left).
  */
-export function buildCarMesh(spec: VehicleSpec, customBodyColor?: string): CarMeshBundle {
+export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMeshBundle {
   const root = new THREE.Group();
-  const bodyColor = customBodyColor ?? spec.bodyColor;
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
 
-  const paintMat = applyFresnelEffect(
-    new THREE.MeshPhysicalMaterial({
-      color: bodyColor,
-      roughness: 0.28,
-      metalness: 0.38,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.14,
-    }),
-    '#ffe0a8',
-    3.6,
-    0.48
-  );
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: spec.secondaryColor,
-    roughness: 0.65,
-    metalness: 0.25,
-  });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: spec.accentColor,
-    roughness: 0.35,
-    metalness: 0.25,
-  });
+  const isTruck = spec.id === 'baja-titan';
+  const glbScale = isTruck ? 1.92 : spec.id === 'mirage-gt' ? 1.72 : 1.82;
+  const glbUrl = overrideGlbUrl ?? GLB_URLS[spec.id];
+
+  // Shared high-craft PBR materials for accessories & suspension
   const glassMat = applyFresnelEffect(
     new THREE.MeshPhysicalMaterial({
-      color: '#0f172a',
-      roughness: 0.08,
-      metalness: 0.85,
+      color: '#0c1624',
+      roughness: 0.05,
+      metalness: 0.18,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 2.2,
+      transparent: true,
+      opacity: 0.84,
     }),
     '#fde68a',
     2.6,
-    0.75
+    0.72
   );
   const headlightMat = new THREE.MeshStandardMaterial({
     color: '#fef9c3',
     emissive: '#fef08a',
     emissiveIntensity: 2.6,
-    roughness: 0.2,
+    roughness: 0.18,
   });
   const brakeLights = new THREE.MeshStandardMaterial({
     color: '#991b1b',
     emissive: '#ff2a2a',
     emissiveIntensity: 0.75,
-    roughness: 0.3,
+    roughness: 0.28,
   });
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: '#71717a',
+  const armMetalMat = new THREE.MeshStandardMaterial({
+    color: '#3f3f46',
     roughness: 0.35,
-    metalness: 0.8,
+    metalness: 0.85,
   });
-
-  const isTruck = spec.id === 'baja-titan';
-  const isCoupe = spec.id === 'mirage-gt';
-
-  const bodyW = isTruck ? 2.15 : 1.92;
-  const bodyH = isTruck ? 0.78 : isCoupe ? 0.58 : 0.66;
-  const bodyL = isTruck ? 4.65 : 4.25;
-
-  // Lower armored skid-plate / chassis tub
-  const tub = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyL), paintMat);
-  tub.position.set(0, 0.38, 0);
-  tub.castShadow = true;
-  tub.receiveShadow = true;
-  root.add(tub);
-
-  // Racing livery side stripe
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.04, 0.14, bodyL * 0.88), accentMat);
-  stripe.position.set(0, 0.42, 0);
-  root.add(stripe);
-
-  // Front bullbar / rally bumper (+Z is front)
-  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.96, 0.28, 0.32), trimMat);
-  frontBumper.position.set(0, 0.22, bodyL * 0.5 + 0.08);
-  frontBumper.castShadow = true;
-  root.add(frontBumper);
-
-  // Rear bumper & diffuser (-Z is rear)
-  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.94, 0.26, 0.26), trimMat);
-  rearBumper.position.set(0, 0.22, -bodyL * 0.5 - 0.04);
-  root.add(rearBumper);
-
-  // Cabin / greenhouse
-  const cabinW = bodyW * (isTruck ? 0.84 : 0.78);
-  const cabinH = isTruck ? 0.72 : isCoupe ? 0.52 : 0.6;
-  const cabinL = isTruck ? 1.85 : isCoupe ? 1.95 : 1.7;
-  const cabinZ = isTruck ? 0.25 : -0.15;
-
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(cabinW, cabinH, cabinL), trimMat);
-  cabin.position.set(0, 0.38 + bodyH * 0.5 + cabinH * 0.42, cabinZ);
-  cabin.castShadow = true;
-  root.add(cabin);
-
-  // Windshield (angled)
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(cabinW - 0.12, cabinH * 0.82, 0.12), glassMat);
-  windshield.position.set(0, 0.38 + bodyH * 0.5 + cabinH * 0.4, cabinZ + cabinL * 0.5 + 0.06);
-  windshield.rotation.x = -0.35;
-  root.add(windshield);
-
-  // Roof LED rally lightbar
-  const lightBar = new THREE.Mesh(new THREE.BoxGeometry(cabinW * 0.78, 0.11, 0.14), headlightMat);
-  lightBar.position.set(0, 0.38 + bodyH * 0.5 + cabinH * 0.88, cabinZ + cabinL * 0.35);
-  root.add(lightBar);
-
-  // Model-specific silhouettes
-  if (isTruck) {
-    // Trophy truck rear roll-cage & spare tire
-    const rackL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 6), metalMat);
-    rackL.position.set(cabinW * 0.42, 0.98, -1.25);
-    rackL.rotation.x = 0.55;
-    const rackR = rackL.clone();
-    rackR.position.x = -cabinW * 0.42;
-    root.add(rackL, rackR);
-
-    const spare = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.32, 14), trimMat);
-    spare.rotation.z = Math.PI / 2;
-    spare.rotation.y = Math.PI / 2;
-    spare.rotation.x = 0.4;
-    spare.position.set(0, 0.85, -1.48);
-    spare.castShadow = true;
-    root.add(spare);
-  } else if (isCoupe) {
-    // Dakar coupe rear wing & hood scoop
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.96, 0.08, 0.42), accentMat);
-    wing.position.set(0, 1.15, -bodyL * 0.45);
-    wing.castShadow = true;
-    const strutL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.24), trimMat);
-    strutL.position.set(0.62, 0.92, -bodyL * 0.45);
-    const strutR = strutL.clone();
-    strutR.position.x = -0.62;
-    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.14, 0.85), trimMat);
-    scoop.position.set(0, 0.74, 1.05);
-    root.add(wing, strutL, strutR, scoop);
-  } else {
-    // Dune Viper buggy: angled spare tire & rear aero spoiler
-    const spare = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.26, 14), trimMat);
-    spare.rotation.x = 0.75;
-    spare.position.set(0, 0.82, -1.45);
-    spare.castShadow = true;
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.84, 0.07, 0.32), accentMat);
-    spoiler.position.set(0, 1.08, -1.85);
-    root.add(spare, spoiler);
-  }
-
-  // Headlights (+Z front)
-  const hlGeo = new THREE.BoxGeometry(0.38, 0.16, 0.1);
-  const hlLeft = new THREE.Mesh(hlGeo, headlightMat);
-  hlLeft.position.set(bodyW * 0.32, 0.44, bodyL * 0.5 + 0.02);
-  const hlRight = hlLeft.clone();
-  hlRight.position.x = -bodyW * 0.32;
-  root.add(hlLeft, hlRight);
-
-  // Brake / tail lights (-Z rear)
-  const blGeo = new THREE.BoxGeometry(0.42, 0.15, 0.1);
-  const blLeft = new THREE.Mesh(blGeo, brakeLights);
-  blLeft.position.set(bodyW * 0.32, 0.48, -bodyL * 0.5 - 0.01);
-  const blRight = blLeft.clone();
-  blRight.position.x = -bodyW * 0.32;
-  root.add(blLeft, blRight);
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: '#e4e4e7',
+    roughness: 0.15,
+    metalness: 0.95,
+  });
+  const springMat = new THREE.MeshStandardMaterial({
+    color: spec.accentColor,
+    roughness: 0.28,
+    metalness: 0.55,
+  });
 
   // Grounded Ambient Occlusion Contact Shadow beneath chassis
-  const aoGeo = new THREE.PlaneGeometry(bodyW * 1.45, bodyL * 1.28);
+  const aoGeo = new THREE.PlaneGeometry(2.75, 4.9);
   aoGeo.rotateX(-Math.PI / 2);
   const aoMat = new THREE.MeshBasicMaterial({
     map: getContactAOTexture(),
     transparent: true,
     depthWrite: false,
-    opacity: 0.82,
+    opacity: 0.8,
   });
   const contactAO = new THREE.Mesh(aoGeo, aoMat);
   contactAO.position.set(0, -0.34, 0);
   root.add(contactAO);
 
-  // Twin exhausts & HDR nitro flame cones (triggers Emissive Bloom)
+  // Subtle reflective glass windshield visor & rally lightbar fitted over cabin
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.44, 0.08), glassMat);
+  windshield.position.set(0, 1.08, 0.68);
+  windshield.rotation.x = -0.36;
+  bodyGroup.add(windshield);
+
+  const lightBar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.09, 0.12), headlightMat);
+  lightBar.position.set(0, 1.38, 0.42);
+  bodyGroup.add(lightBar);
+
+  // Headlights (+Z front) & dynamic Brake Lights (-Z rear)
+  const hlGeo = new THREE.BoxGeometry(0.32, 0.14, 0.08);
+  const hlL = new THREE.Mesh(hlGeo, headlightMat);
+  hlL.position.set(0.62, 0.54, 1.98);
+  const hlR = hlL.clone();
+  hlR.position.x = -0.62;
+  bodyGroup.add(hlL, hlR);
+
+  const blGeo = new THREE.BoxGeometry(0.36, 0.14, 0.08);
+  const blL = new THREE.Mesh(blGeo, brakeLights);
+  blL.position.set(0.62, 0.56, -1.94);
+  const blR = blL.clone();
+  blR.position.x = -0.62;
+  bodyGroup.add(blL, blR);
+
+  // Twin exhausts & HDR nitro flame cones
   const nitroFlames: THREE.Mesh[] = [];
   const flameMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color('#38bdf8').multiplyScalar(2.4),
@@ -225,58 +176,209 @@ export function buildCarMesh(spec: VehicleSpec, customBodyColor?: string): CarMe
   flameGeo.rotateX(-Math.PI / 2);
 
   for (const side of [-0.42, 0.42]) {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.35, 8), metalMat);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8), chromeMat);
     pipe.rotation.x = Math.PI / 2;
-    pipe.position.set(side, 0.22, -bodyL * 0.5 - 0.12);
-    root.add(pipe);
+    pipe.position.set(side, 0.24, -1.96);
+    bodyGroup.add(pipe);
 
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(side, 0.22, -bodyL * 0.5 - 0.65);
+    flame.position.set(side, 0.24, -2.52);
     flame.visible = false;
-    root.add(flame);
+    bodyGroup.add(flame);
     nitroFlames.push(flame);
   }
 
-  // 4 Detached Wheel Visuals (positioned in world/chassis space every frame from Rapier suspension)
+  // 4 Detached Wheel Visuals + Visible Animated Coilover & A-Arm Suspension
   const wheels: WheelVisual[] = [];
-  const tireMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.92, metalness: 0.05 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: '#d4d4d8', roughness: 0.3, metalness: 0.8 });
-  const hubMat = new THREE.MeshStandardMaterial({ color: spec.accentColor, roughness: 0.35, metalness: 0.5 });
+  const fallbackTireMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.9 });
+  const fallbackRimMat = new THREE.MeshStandardMaterial({ color: '#d4d4d8', roughness: 0.25, metalness: 0.85 });
+
+  const trackHalf = isTruck ? 1.12 : 1.02;
+  const frontZ = isTruck ? 1.48 : 1.36;
+  const rearZ = isTruck ? -1.48 : -1.36;
+  const anchors = [
+    new THREE.Vector3(0.46, 0.34, frontZ),
+    new THREE.Vector3(-0.46, 0.34, frontZ),
+    new THREE.Vector3(0.46, 0.34, rearZ),
+    new THREE.Vector3(-0.46, 0.34, rearZ),
+  ];
 
   for (let i = 0; i < 4; i++) {
     const pivot = new THREE.Group();
     const spinGroup = new THREE.Group();
 
+    // Instant fallback wheel (replaced seamlessly by GLB wheel once loaded)
+    const fallbackGroup = new THREE.Group();
+    fallbackGroup.name = 'fallback-wheel';
     const tire = new THREE.Mesh(
-      new THREE.CylinderGeometry(spec.wheelRadius, spec.wheelRadius, spec.wheelWidth, 18),
-      tireMat
+      new THREE.CylinderGeometry(spec.wheelRadius, spec.wheelRadius, spec.wheelWidth, 16),
+      fallbackTireMat
     );
     tire.rotation.z = Math.PI / 2;
     tire.castShadow = true;
-
     const rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(spec.wheelRadius * 0.58, spec.wheelRadius * 0.58, spec.wheelWidth + 0.03, 10),
-      rimMat
+      new THREE.CylinderGeometry(spec.wheelRadius * 0.56, spec.wheelRadius * 0.56, spec.wheelWidth + 0.03, 10),
+      fallbackRimMat
     );
     rim.rotation.z = Math.PI / 2;
-
-    // Cross spokes so wheel spin is unmistakably visible
-    const spoke = new THREE.Mesh(
-      new THREE.BoxGeometry(spec.wheelWidth + 0.05, spec.wheelRadius * 1.05, 0.09),
-      hubMat
-    );
-    const spoke2 = new THREE.Mesh(
-      new THREE.BoxGeometry(spec.wheelWidth + 0.05, 0.09, spec.wheelRadius * 1.05),
-      hubMat
-    );
-
-    spinGroup.add(tire, rim, spoke, spoke2);
+    fallbackGroup.add(tire, rim);
+    spinGroup.add(fallbackGroup);
     pivot.add(spinGroup);
     root.add(pivot);
-    wheels.push({ pivot, spinGroup });
+
+    // Visible Suspension Assembly: Coilover shock strut + Upper & Lower A-arms
+    const strutPivot = new THREE.Group();
+    const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.65, 8), chromeMat);
+    pistonRod.position.y = -0.32;
+    const coilSpring = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.42, 10), springMat);
+    coilSpring.position.y = -0.26;
+    strutPivot.add(pistonRod, coilSpring);
+
+    const lowerArm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.06, 0.14), armMetalMat);
+    const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.1), armMetalMat);
+
+    root.add(strutPivot, lowerArm, upperArm);
+
+    wheels.push({
+      pivot,
+      spinGroup,
+      suspension: {
+        strutPivot,
+        coilSpring,
+        lowerArm,
+        upperArm,
+        chassisAnchor: anchors[i],
+      },
+    });
   }
 
-  return { root, wheels, brakeLights, nitroFlames };
+  // Load real Kenney GLB model asynchronously & upgrade materials to glossy clearcoat paint
+  loadCarGLB(glbUrl)
+    .then((glbScene) => {
+      // Upgrade GLB materials to glossy clearcoat MeshPhysicalMaterial + Fresnel
+      glbScene.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+
+          const srcMat = mesh.material as THREE.MeshStandardMaterial;
+          if (srcMat && srcMat.isMeshStandardMaterial) {
+            const isWheelMesh = mesh.name.toLowerCase().includes('wheel');
+            if (srcMat.map) {
+              srcMat.map.colorSpace = THREE.SRGBColorSpace;
+            }
+            if (isWheelMesh) {
+              mesh.material = new THREE.MeshStandardMaterial({
+                map: srcMat.map,
+                color: srcMat.color,
+                roughness: 0.78,
+                metalness: 0.15,
+              });
+            } else {
+              mesh.material = applyFresnelEffect(
+                new THREE.MeshPhysicalMaterial({
+                  map: srcMat.map,
+                  color: srcMat.color,
+                  roughness: 0.22,
+                  metalness: 0.24,
+                  clearcoat: 0.92,
+                  clearcoatRoughness: 0.11,
+                  envMapIntensity: 1.45,
+                }),
+                '#ffe2ad',
+                3.5,
+                0.45
+              );
+            }
+          }
+        }
+      });
+
+      // Extract the 4 GLB wheel meshes into our Rapier-driven spinning/steering WheelVisuals
+      const wheelNodeMap: [string, number][] = [
+        ['wheel-front-left', 0],
+        ['wheel-front-right', 1],
+        ['wheel-back-left', 2],
+        ['wheel-back-right', 3],
+      ];
+
+      for (const [nodeName, idx] of wheelNodeMap) {
+        const wNode = glbScene.getObjectByName(nodeName);
+        if (wNode) {
+          wNode.parent?.remove(wNode);
+          wNode.position.set(0, 0, 0);
+          wNode.rotation.set(0, 0, 0);
+          wNode.scale.setScalar(glbScale * 0.96);
+
+          const targetSpin = wheels[idx].spinGroup;
+          const fb = targetSpin.getObjectByName('fallback-wheel');
+          if (fb) targetSpin.remove(fb);
+          targetSpin.add(wNode);
+        }
+      }
+
+      // Mount GLB body & underside onto bodyGroup aligned with Rapier chassis
+      glbScene.scale.setScalar(glbScale);
+      glbScene.position.set(0, -0.26, -0.06);
+      bodyGroup.add(glbScene);
+    })
+    .catch(() => {
+      // Fallback wheels remain visible if GLB fails
+    });
+
+  // Initial static placement of suspension arms
+  for (let i = 0; i < 4; i++) {
+    const sideSign = i % 2 === 0 ? 1 : -1;
+    const zPos = i < 2 ? frontZ : rearZ;
+    updateSuspensionVisual(
+      wheels[i].suspension,
+      new THREE.Vector3(sideSign * trackHalf, -0.18, zPos),
+      spec.suspensionRestLength
+    );
+  }
+
+  return { root, bodyGroup, wheels, brakeLights, nitroFlames };
+}
+
+/** Updates visible coilover shock compression & A-arm angle between chassis anchor and wheel hub */
+function updateSuspensionVisual(
+  susp: SuspensionVisual,
+  wheelLocalPos: THREE.Vector3,
+  restLength: number
+) {
+  const anchor = susp.chassisAnchor;
+  const hub = wheelLocalPos;
+
+  // 1. Strut & coilover spring spans from upper chassis mount down to wheel hub
+  const topMount = new THREE.Vector3(anchor.x * 1.15, anchor.y + 0.24, anchor.z);
+  const strutVec = new THREE.Vector3().subVectors(hub, topMount);
+  const strutLen = Math.max(0.25, strutVec.length());
+
+  susp.strutPivot.position.copy(topMount);
+  const downDir = new THREE.Vector3(0, -1, 0);
+  susp.strutPivot.quaternion.setFromUnitVectors(downDir, strutVec.clone().normalize());
+
+  // Compress/stretch coil spring visually with suspension travel
+  const compressionRatio = THREE.MathUtils.clamp(strutLen / Math.max(0.35, restLength + 0.34), 0.55, 1.35);
+  susp.coilSpring.scale.set(1 + (1 - compressionRatio) * 0.25, compressionRatio, 1 + (1 - compressionRatio) * 0.25);
+
+  // 2. Lower A-arm connects lower chassis rail to wheel hub
+  const lowerAnchor = new THREE.Vector3(anchor.x, anchor.y - 0.14, anchor.z);
+  const lowerMid = new THREE.Vector3().addVectors(lowerAnchor, hub).multiplyScalar(0.5);
+  const lowerDiff = new THREE.Vector3().subVectors(hub, lowerAnchor);
+  susp.lowerArm.position.copy(lowerMid);
+  susp.lowerArm.scale.x = Math.max(0.4, lowerDiff.length() / 0.72);
+  susp.lowerArm.rotation.z = Math.atan2(lowerDiff.y, Math.abs(lowerDiff.x)) * (hub.x >= 0 ? 1 : -1);
+
+  // 3. Upper A-arm connects upper chassis rail to top of wheel knuckle
+  const upperAnchor = new THREE.Vector3(anchor.x, anchor.y + 0.08, anchor.z);
+  const upperHub = new THREE.Vector3(hub.x, hub.y + 0.18, hub.z);
+  const upperMid = new THREE.Vector3().addVectors(upperAnchor, upperHub).multiplyScalar(0.5);
+  const upperDiff = new THREE.Vector3().subVectors(upperHub, upperAnchor);
+  susp.upperArm.position.copy(upperMid);
+  susp.upperArm.scale.x = Math.max(0.4, upperDiff.length() / 0.68);
+  susp.upperArm.rotation.z = Math.atan2(upperDiff.y, Math.abs(upperDiff.x)) * (hub.x >= 0 ? 1 : -1);
 }
 
 /**
@@ -314,7 +416,6 @@ export class PlayerVehicle {
     this.meshBundle = buildCarMesh(this.spec);
     scene.add(this.meshBundle.root);
 
-    // Align chassis +Z with spawnTangent
     const forward = new THREE.Vector3(0, 0, 1);
     const flatTan = new THREE.Vector3(spawnTangent.x, 0, spawnTangent.z).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(forward, flatTan);
@@ -328,7 +429,6 @@ export class PlayerVehicle {
 
     this.chassisBody = world.createRigidBody(bodyDesc);
 
-    // Low center-of-mass collider for responsive, stable offroad rally handling
     const halfW = this.spec.id === 'baja-titan' ? 1.0 : 0.92;
     const halfH = 0.36;
     const halfL = this.spec.id === 'baja-titan' ? 2.2 : 2.02;
@@ -339,7 +439,6 @@ export class PlayerVehicle {
       .setRestitution(0.08);
     world.createCollider(colliderDesc, this.chassisBody);
 
-    // Initialize Rapier Built-in Vehicle Controller!
     this.controller = world.createVehicleController(this.chassisBody);
     this.controller.indexUpAxis = 1;
 
@@ -348,7 +447,6 @@ export class PlayerVehicle {
     const rearZ = this.spec.id === 'baja-titan' ? -1.48 : -1.36;
     const attachY = 0.24;
 
-    // 0: FL (+X, +Z), 1: FR (-X, +Z), 2: RL (+X, -Z), 3: RR (-X, -Z)
     this.wheelOffsets = [
       new THREE.Vector3(trackHalf, attachY, frontZ),
       new THREE.Vector3(-trackHalf, attachY, frontZ),
@@ -417,7 +515,6 @@ export class PlayerVehicle {
     this.lateralSpeedMs = velVec.dot(rightVec);
     this.speedKmh = Math.abs(this.forwardSpeedMs) * 3.6;
 
-    // Speed-sensitive steering smoothing
     const speedFactor = THREE.MathUtils.clamp(1 - this.speedKmh / 240, 0.36, 1.0);
     const targetSteer = allowDrive ? input.steer * this.spec.maxSteerAngle * speedFactor : 0;
     const steerLerp = Math.min(1, dt * 11);
@@ -426,18 +523,15 @@ export class PlayerVehicle {
     this.controller.setWheelSteering(0, this.currentSteer);
     this.controller.setWheelSteering(1, this.currentSteer);
 
-    // Nitro boost logic
     const wantsBoost = allowDrive && input.boost && this.boost > 1 && input.throttle > 0.1;
     this.isBoosting = wantsBoost;
     if (wantsBoost) {
       this.boost = Math.max(0, this.boost - dt * 28);
     } else {
-      // Passive recharge + faster recharge while drifting
       const regen = this.isDrifting ? 18 : 5.5;
       this.boost = Math.min(100, this.boost + dt * regen);
     }
 
-    // Engine & braking forces
     const maxSpeed = this.isBoosting ? this.spec.maxSpeedKmh * 1.24 : this.spec.maxSpeedKmh;
     let engineForce = 0;
     let brakeForce = 0;
@@ -458,11 +552,9 @@ export class PlayerVehicle {
         engineForce = -this.spec.engineForce * 0.58 * input.brake;
       }
     } else {
-      // Gentle natural engine braking
       brakeForce = 8;
     }
 
-    // AWD torque split (45% front, 55% rear)
     const frontForce = engineForce * 0.45;
     const rearForce = engineForce * 0.55;
 
@@ -471,7 +563,6 @@ export class PlayerVehicle {
     this.controller.setWheelEngineForce(2, rearForce);
     this.controller.setWheelEngineForce(3, rearForce);
 
-    // Handbrake drift tuning
     const driftingInput = allowDrive && input.handbrake && this.speedKmh > 28;
     const rearFriction = driftingInput ? 0.82 : this.spec.frictionSlip;
     this.controller.setWheelFrictionSlip(2, rearFriction);
@@ -483,19 +574,16 @@ export class PlayerVehicle {
     this.controller.setWheelBrake(2, rearBrake);
     this.controller.setWheelBrake(3, rearBrake);
 
-    // Extra forward push during nitro boost for punchy feel
     if (this.isBoosting && this.groundedWheels >= 2) {
       const f = forwardVec.clone().multiplyScalar(this.spec.boostForce * 1.15 * dt);
       this.chassisBody.applyImpulse({ x: f.x, y: 0, z: f.z }, true);
     }
 
-    // Subtle downforce & upright anti-roll stabilization so high-speed desert jumps feel heroic
     if (this.speedKmh > 45 && this.groundedWheels >= 2) {
       const downforce = -this.spec.mass * 0.06 * (this.speedKmh / 100) * dt;
       this.chassisBody.applyImpulse({ x: 0, y: downforce, z: 0 }, true);
     }
 
-    // Gentle upright torque if car tilts excessively
     if (upVec.y < 0.72) {
       const worldUp = new THREE.Vector3(0, 1, 0);
       const axis = new THREE.Vector3().crossVectors(upVec, worldUp);
@@ -503,10 +591,8 @@ export class PlayerVehicle {
       this.chassisBody.applyTorqueImpulse({ x: axis.x * strength, y: axis.y * strength, z: axis.z * strength }, true);
     }
 
-    // Update Rapier Vehicle Controller!
     this.controller.updateVehicle(dt);
 
-    // Grounded wheel count & drift detection
     let grounded = 0;
     for (let i = 0; i < 4; i++) {
       if (this.controller.wheelIsInContact(i)) grounded++;
@@ -517,7 +603,6 @@ export class PlayerVehicle {
       this.speedKmh > 35 &&
       (Math.abs(this.lateralSpeedMs) > 4.2 || (driftingInput && Math.abs(this.currentSteer) > 0.08));
 
-    // Compute realistic 6-speed gearbox & normalized RPM (0..1)
     if (this.forwardSpeedMs < -1.0) {
       this.gear = -1;
       this.rpm = THREE.MathUtils.clamp(0.2 + this.speedKmh / 65, 0.2, 0.92);
@@ -535,8 +620,7 @@ export class PlayerVehicle {
       this.rpm = THREE.MathUtils.lerp(this.rpm, Math.min(1, baseRpm + throttleBlip), Math.min(1, dt * 10));
     }
 
-    // Visual brake lights & nitro flames
-    this.meshBundle.brakeLights.emissiveIntensity = input.brake > 0.1 || input.handbrake ? 2.6 : 0.45;
+    this.meshBundle.brakeLights.emissiveIntensity = input.brake > 0.1 || input.handbrake ? 2.8 : 0.55;
     for (const flame of this.meshBundle.nitroFlames) {
       flame.visible = this.isBoosting;
       if (this.isBoosting) {
@@ -559,12 +643,16 @@ export class PlayerVehicle {
       const suspLen = this.controller.wheelSuspensionLength(i) ?? this.spec.suspensionRestLength;
       const steer = this.controller.wheelSteering(i) ?? 0;
 
-      wVis.pivot.position.set(conn.x, conn.y - suspLen, conn.z);
+      const wheelLocalPos = new THREE.Vector3(conn.x, conn.y - suspLen, conn.z);
+      wVis.pivot.position.copy(wheelLocalPos);
       wVis.pivot.rotation.y = steer;
 
-      // Smooth visual tire spin proportional to linear speed
+      // Spin wheels smoothly proportional to linear speed
       this.wheelSpinAngles[i] += (this.forwardSpeedMs / this.spec.wheelRadius) * dt;
       wVis.spinGroup.rotation.x = this.wheelSpinAngles[i];
+
+      // Animate visible coilover shocks & A-arm control arms in real time!
+      updateSuspensionVisual(wVis.suspension, wheelLocalPos, this.spec.suspensionRestLength);
     }
   }
 
@@ -583,6 +671,19 @@ export class PlayerVehicle {
     return Math.atan2(f.x, f.z);
   }
 
+  /** Returns exact world-space ground contact point and grounded flag for wheel i (0..3) */
+  public getWheelContactWorld(i: number): { grounded: boolean; pos: THREE.Vector3 } {
+    const grounded = this.controller.wheelIsInContact(i);
+    const p = this.chassisBody.translation();
+    const r = this.chassisBody.rotation();
+    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const conn = this.wheelOffsets[i];
+    const suspLen = this.controller.wheelSuspensionLength(i) ?? this.spec.suspensionRestLength;
+    const localContact = new THREE.Vector3(conn.x, conn.y - suspLen - this.spec.wheelRadius * 0.92, conn.z);
+    const worldPos = localContact.applyQuaternion(q).add(new THREE.Vector3(p.x, p.y, p.z));
+    return { grounded, pos: worldPos };
+  }
+
   public dispose(scene: THREE.Scene, world: RAPIER.World) {
     scene.remove(this.meshBundle.root);
     world.removeVehicleController(this.controller);
@@ -591,8 +692,7 @@ export class PlayerVehicle {
 }
 
 /**
- * Competitive AI Desert Rally Opponent following the circuit spline
- * with lane offsets, corner braking, dust emission hooks, and subtle rubber-banding.
+ * Competitive AI Desert Rally Opponent using the same GLB off-road truck models
  */
 export class AIRacer {
   public id: string;
@@ -635,20 +735,21 @@ export class AIRacer {
     this.totalLaps = totalLaps;
 
     const spec = VEHICLE_SPECS[vehicleId];
-    this.meshBundle = buildCarMesh(spec, color);
+    this.meshBundle = buildCarMesh(spec, AI_GLB_URLS[id] ?? GLB_URLS[vehicleId]);
     scene.add(this.meshBundle.root);
 
-    // Position wheels statically in chassis frame for AI
     const trackHalf = vehicleId === 'baja-titan' ? 1.12 : 1.02;
     const frontZ = vehicleId === 'baja-titan' ? 1.48 : 1.36;
+    const rearZ = vehicleId === 'baja-titan' ? -1.48 : -1.36;
     const offsets = [
-      [trackHalf, -0.1, frontZ],
-      [-trackHalf, -0.1, frontZ],
-      [trackHalf, -0.1, -frontZ],
-      [-trackHalf, -0.1, -frontZ],
+      new THREE.Vector3(trackHalf, -0.16, frontZ),
+      new THREE.Vector3(-trackHalf, -0.16, frontZ),
+      new THREE.Vector3(trackHalf, -0.16, rearZ),
+      new THREE.Vector3(-trackHalf, -0.16, rearZ),
     ];
     for (let i = 0; i < 4; i++) {
-      this.meshBundle.wheels[i].pivot.position.set(offsets[i][0], offsets[i][1], offsets[i][2]);
+      this.meshBundle.wheels[i].pivot.position.copy(offsets[i]);
+      updateSuspensionVisual(this.meshBundle.wheels[i].suspension, offsets[i], spec.suspensionRestLength);
     }
 
     this.placeOnSpline(startT);
@@ -661,7 +762,7 @@ export class AIRacer {
     const right = new THREE.Vector3().crossVectors(tan, new THREE.Vector3(0, 1, 0)).normalize();
 
     this.position.copy(pt).addScaledVector(right, this.laneOffset);
-    this.position.y = this.track.sampleGroundHeight(this.position.x, this.position.z) + 0.52;
+    this.position.y = this.track.sampleGroundHeight(this.position.x, this.position.z) + 0.56;
     this.heading = Math.atan2(tan.x, tan.z);
 
     this.meshBundle.root.position.copy(this.position);
@@ -682,14 +783,12 @@ export class AIRacer {
       return;
     }
 
-    // Look ahead for corner curvature so AI brakes realistically into turns
     const tNow = this.splineT;
     const tAhead = (tNow + 0.035) % 1;
     const tanNow = this.track.curve.getTangentAt(tNow).normalize();
     const tanAhead = this.track.curve.getTangentAt(tAhead).normalize();
     const turnSharpness = 1 - Math.max(0, tanNow.dot(tanAhead));
 
-    // Gentle rubber-banding keeps races exciting without feeling unfair
     const diff = playerProgress - this.getProgress();
     const rubberBand = THREE.MathUtils.clamp(diff * 8, -5, 7);
 
@@ -716,10 +815,16 @@ export class AIRacer {
 
     this.placeOnSpline(this.splineT);
 
-    // Spin wheels visually
+    // Spin AI wheels & turn front wheels gently into corners
     this.wheelSpin += (this.speedMs / 0.46) * dt;
-    for (const w of this.meshBundle.wheels) {
-      w.spinGroup.rotation.x = this.wheelSpin;
+    const steerHint = THREE.MathUtils.clamp(
+      new THREE.Vector3().crossVectors(tanNow, tanAhead).y * 2.2,
+      -0.35,
+      0.35
+    );
+    for (let i = 0; i < 4; i++) {
+      this.meshBundle.wheels[i].spinGroup.rotation.x = this.wheelSpin;
+      if (i < 2) this.meshBundle.wheels[i].pivot.rotation.y = steerHint;
     }
   }
 
