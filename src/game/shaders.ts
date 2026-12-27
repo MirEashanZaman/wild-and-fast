@@ -22,7 +22,7 @@ export async function loadPolyHavenHDRI(
   url: string
 ): Promise<LoadedHDRI> {
   const loader = new RGBELoader();
-  loader.setDataType(THREE.FloatType);
+  loader.setDataType(THREE.HalfFloatType);
   const hdrTex = await loader.loadAsync(url);
   hdrTex.mapping = THREE.EquirectangularReflectionMapping;
   hdrTex.colorSpace = THREE.LinearSRGBColorSpace;
@@ -30,21 +30,24 @@ export async function loadPolyHavenHDRI(
 
   // Estimate brightest upper-hemisphere pixel to align warm low directional sun with HDRI sun
   const sunDirection = DESERT_SUN_DIR.clone();
-  const img = hdrTex.image as { width?: number; height?: number; data?: Float32Array };
+  const img = hdrTex.image as { width?: number; height?: number; data?: Uint16Array | Float32Array };
   if (img && img.width && img.height && img.data) {
     const w = img.width;
     const h = img.height;
     const data = img.data;
+    const isHalf = data instanceof Uint16Array;
+    const readVal = (idx: number) =>
+      isHalf ? THREE.DataUtils.fromHalfFloat((data as Uint16Array)[idx]) : (data as Float32Array)[idx];
+
     let bestLum = -1;
     let bestX = 0;
     let bestY = 0;
-    // Scan upper hemisphere (y from 0..h/2 in equirectangular, stride 4 for speed)
     const maxRow = Math.floor(h * 0.48);
     for (let y = 2; y < maxRow; y += 2) {
       for (let x = 0; x < w; x += 2) {
         const idx = (y * w + x) * 4;
-        const lum = data[idx] * 0.2126 + data[idx + 1] * 0.7152 + data[idx + 2] * 0.0722;
-        if (lum > bestLum) {
+        const lum = readVal(idx) * 0.2126 + readVal(idx + 1) * 0.7152 + readVal(idx + 2) * 0.0722;
+        if (Number.isFinite(lum) && lum > bestLum) {
           bestLum = lum;
           bestX = x;
           bestY = y;
@@ -56,7 +59,6 @@ export async function loadPolyHavenHDRI(
       const v = bestY / h;
       const phi = (0.5 - u) * Math.PI * 2;
       const theta = v * Math.PI;
-      // Keep a warm low-sun elevation floor (at least 14° above horizon so shadows stay clean)
       const sinTheta = Math.sin(theta);
       const rawDir = new THREE.Vector3(
         Math.cos(phi) * sinTheta,
