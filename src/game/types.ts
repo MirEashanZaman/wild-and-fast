@@ -170,6 +170,7 @@ export interface TelemetrySnapshot {
   wrongWay: boolean;
   cameraMode: CameraMode;
   quality: QualityPreset;
+  fps: number;
   muted: boolean;
   racers: RacerMarker[];
   nextCheckpointPos: MinimapPoint;
