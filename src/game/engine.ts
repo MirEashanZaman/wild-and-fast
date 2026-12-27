@@ -231,25 +231,26 @@ export class DesertRacingEngine {
       1400
     );
 
-    // Subtle warm sky / desert sand hemisphere fill (kept low so shadows stay rich)
-    const hemi = new THREE.HemisphereLight('#ffdcb0', '#6b4226', 0.22);
+    // Subtle warm sky / desert sand hemisphere fill (kept low so directional shadows pop)
+    const hemi = new THREE.HemisphereLight('#ffdcb0', '#5e381e', 0.16);
     this.scene.add(hemi);
 
-    // Warm Low Golden Sunset Sun with Soft Directional Shadows
-    this.sunLight = new THREE.DirectionalLight('#ffc482', 2.55);
-    this.sunLight.position.copy(this.sunDirection).multiplyScalar(110);
+    // Warm Low Golden Sunset Sun with Tight, Crisp Soft Directional Shadows
+    this.sunLight = new THREE.DirectionalLight('#ffc98c', 3.15);
+    this.sunLight.position.copy(this.sunDirection).multiplyScalar(95);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 280;
-    const d = 62;
+    this.sunLight.shadow.camera.near = 15;
+    this.sunLight.shadow.camera.far = 210;
+    const d = 34;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.radius = 3.8;
-    this.sunLight.shadow.bias = -0.00025;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.sunLight.shadow.radius = 2.8;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.024;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -419,7 +420,7 @@ export class DesertRacingEngine {
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
-    this.sunLight.shadow.radius = preset === 'low' ? 2.0 : preset === 'medium' ? 3.5 : 4.5;
+    this.sunLight.shadow.radius = preset === 'low' ? 1.8 : preset === 'medium' ? 2.8 : 3.6;
 
     this.bloomPass.enabled = preset !== 'low';
     this.bloomPass.strength = preset === 'high' ? 0.30 : 0.22;
@@ -430,7 +431,7 @@ export class DesertRacingEngine {
     this.colorGradePass.enabled = true;
     this.colorGradePass.uniforms.uHeatStrength.value =
       preset === 'low' ? 0.0 : preset === 'medium' ? 0.65 : 1.0;
-    this.scene.environmentIntensity = preset === 'low' ? 0.38 : preset === 'medium' ? 0.45 : 0.52;
+    this.scene.environmentIntensity = preset === 'low' ? 0.34 : preset === 'medium' ? 0.40 : 0.46;
 
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
@@ -763,9 +764,10 @@ export class DesertRacingEngine {
       Math.min(1, dt * 8)
     );
 
-    // Move warm low directional sun shadow frustum with the player aligned to HDRI sun direction
-    this.sunLight.position.copy(playerPos).addScaledVector(this.sunDirection, 115);
-    this.sunLight.target.position.copy(playerPos);
+    // Keep tight directional sun shadow frustum centered on player (slightly ahead along forward)
+    const sunFocus = playerPos.clone().addScaledVector(this.player.getForwardVector(), 8);
+    this.sunLight.position.copy(sunFocus).addScaledVector(this.sunDirection, 95);
+    this.sunLight.target.position.copy(sunFocus);
     this.sunLight.target.updateMatrixWorld();
 
     // Update audio engine
