@@ -83,6 +83,52 @@ function getHelixSpringGeometry(): THREE.TubeGeometry {
   return sharedHelixSpringGeo;
 }
 
+export interface SteeringConfig {
+  /** Keyboard steer ramp-in speed (0 -> 1 per second) */
+  steerRampRate: number;
+  /** Keyboard steer return-to-center speed when released (1 -> 0 per second) */
+  steerReturnRate: number;
+  /** Multiplier when counter-steering across center for crisp drift catches */
+  counterSteerMultiplier: number;
+  /** Speed (km/h) where high-speed steering lock reduction begins */
+  highSpeedStartKmh: number;
+  /** Speed (km/h) where minimum high-speed steering ratio is reached */
+  highSpeedFullKmh: number;
+  /** Minimum steering lock ratio at top speed (e.g. 0.28 = 28% of max angle) */
+  minHighSpeedSteerRatio: number;
+  /** Exponential smoothing rate for wheel steering actuator (1/s, frame-rate independent) */
+  wheelSteerSmoothRate: number;
+  /** Progressive lateral tire grip peak (prevents snappy spinouts) */
+  tireLateralGripPeak: number;
+  /** Lateral tire grip at high slip angles (keeps drifting smooth & controllable) */
+  tireLateralGripSlide: number;
+  /** Slip angle (degrees) for peak lateral grip (wider = smoother turn-in) */
+  tirePeakSlipAngleDeg: number;
+  /** Frame-rate independent chase camera position follow rate (1/s) */
+  cameraPosSmoothRate: number;
+  /** Frame-rate independent chase camera look-target follow rate (1/s) */
+  cameraTargetSmoothRate: number;
+  /** Frame-rate independent chase camera heading follow rate (1/s) */
+  cameraHeadingSmoothRate: number;
+}
+
+/** Single tunable configuration for steering feel, tire grip progression & smooth camera follow */
+export const STEERING_CONFIG: SteeringConfig = {
+  steerRampRate: 3.6,
+  steerReturnRate: 5.2,
+  counterSteerMultiplier: 1.65,
+  highSpeedStartKmh: 45,
+  highSpeedFullKmh: 215,
+  minHighSpeedSteerRatio: 0.28,
+  wheelSteerSmoothRate: 12.0,
+  tireLateralGripPeak: 2.15,
+  tireLateralGripSlide: 1.52,
+  tirePeakSlipAngleDeg: 6.5,
+  cameraPosSmoothRate: 6.2,
+  cameraTargetSmoothRate: 10.5,
+  cameraHeadingSmoothRate: 5.0,
+};
+
 export interface VehicleInput {
   throttle: number; // 0..1
   brake: number;    // 0..1
@@ -600,6 +646,7 @@ export class PlayerVehicle {
   private isDisposed = false;
   private wasBoosting = false;
   private nitroTime = 0;
+  private steerAxis = 0;
   private wheelSpinAngles = [0, 0, 0, 0];
   private wheelOffsets: THREE.Vector3[];
 
@@ -750,7 +797,7 @@ export class PlayerVehicle {
       w.mMaxBrakeTorque = i < 2 ? 2600 : 1900;
       w.mMaxHandBrakeTorque = i < 2 ? 0 : 4800;
 
-      // Off-road knobby tire grip curves (high traction on packed sand, progressive drift slip)
+      // Off-road knobby tire grip curves: progressive lateral plateau prevents snappy turns while keeping drifting fun
       w.mLongitudinalFriction.Clear();
       w.mLongitudinalFriction.AddPoint(0.0, 0.0);
       w.mLongitudinalFriction.AddPoint(0.06, 2.2);
@@ -758,8 +805,9 @@ export class PlayerVehicle {
 
       w.mLateralFriction.Clear();
       w.mLateralFriction.AddPoint(0.0, 0.0);
-      w.mLateralFriction.AddPoint(3.0, 2.05);
-      w.mLateralFriction.AddPoint(20.0, 1.6);
+      w.mLateralFriction.AddPoint(STEERING_CONFIG.tirePeakSlipAngleDeg, STEERING_CONFIG.tireLateralGripPeak);
+      w.mLateralFriction.AddPoint(14.0, STEERING_CONFIG.tireLateralGripPeak * 0.95);
+      w.mLateralFriction.AddPoint(28.0, STEERING_CONFIG.tireLateralGripSlide);
 
       vehicleSettings.mWheels.push_back(w);
     }
@@ -809,6 +857,7 @@ export class PlayerVehicle {
     j.destroy(zero);
 
     this.controller.SetDriverInput(0, 0, 1, 0);
+    this.steerAxis = 0;
     this.currentSteer = 0;
     this.speedKmh = 0;
     this.forwardSpeedMs = 0;
@@ -845,10 +894,38 @@ export class PlayerVehicle {
     this.lateralSpeedMs = velVec.dot(rightVec);
     this.speedKmh = Math.abs(this.forwardSpeedMs) * 3.6;
 
-    // Speed-sensitive steering (Jolt SetDriverInput uses +right / -left, opposite of input.steer)
-    const speedFactor = THREE.MathUtils.clamp(1 - this.speedKmh / 245, 0.34, 1.0);
-    const targetSteer = allowDrive ? input.steer * speedFactor : 0;
-    this.currentSteer = THREE.MathUtils.lerp(this.currentSteer, targetSteer, Math.min(1, dt * 11));
+    // Frame-rate independent keyboard steering ramp-in & gradual return-to-center
+    const rawSteer = allowDrive ? THREE.MathUtils.clamp(input.steer, -1, 1) : 0;
+    if (Math.abs(rawSteer) > 0.01) {
+      const isCounterSteering =
+        Math.sign(rawSteer) !== Math.sign(this.steerAxis) && Math.abs(this.steerAxis) > 0.05;
+      const rate =
+        STEERING_CONFIG.steerRampRate * (isCounterSteering ? STEERING_CONFIG.counterSteerMultiplier : 1.0);
+      const step = rate * dt;
+      if (this.steerAxis < rawSteer) {
+        this.steerAxis = Math.min(rawSteer, this.steerAxis + step);
+      } else {
+        this.steerAxis = Math.max(rawSteer, this.steerAxis - step);
+      }
+    } else {
+      const returnStep = STEERING_CONFIG.steerReturnRate * dt;
+      if (Math.abs(this.steerAxis) <= returnStep) {
+        this.steerAxis = 0;
+      } else {
+        this.steerAxis -= Math.sign(this.steerAxis) * returnStep;
+      }
+    }
+
+    // Smooth high-speed steering lock reduction + frame-rate independent exponential smoothing
+    const speedT = THREE.MathUtils.smoothstep(
+      this.speedKmh,
+      STEERING_CONFIG.highSpeedStartKmh,
+      STEERING_CONFIG.highSpeedFullKmh
+    );
+    const speedSteerScale = THREE.MathUtils.lerp(1.0, STEERING_CONFIG.minHighSpeedSteerRatio, speedT);
+    const targetSteer = this.steerAxis * speedSteerScale;
+    const steerAlpha = 1 - Math.exp(-STEERING_CONFIG.wheelSteerSmoothRate * dt);
+    this.currentSteer = THREE.MathUtils.lerp(this.currentSteer, targetSteer, steerAlpha);
 
     const wantsBoost = allowDrive && input.boost && this.boost > 1 && input.throttle > 0.1;
     if (wantsBoost && !this.wasBoosting) {
@@ -1135,6 +1212,7 @@ export class AIRacer {
   private baseMaxSpeed: number;
   private wheelSpin = 0;
   private hasPassedHalfway = false;
+  private stuckTimer = 0;
   private track: DesertTrack;
   private totalLaps: number;
 
@@ -1245,8 +1323,42 @@ export class AIRacer {
     return (this.lap - 1) + adjustedT;
   }
 
-  /** Applies physics-based steering & drive forces (never teleports position!) before world.step() */
-  public stepPhysics(dt: number, allowDrive: boolean, playerProgress: number, raceTimeMs: number) {
+  /** Resets a stuck AI car cleanly back onto the track centerline facing forward */
+  private resetToTrack(closest: { point: THREE.Vector3; tangent: THREE.Vector3 }) {
+    const j = this.world.jolt;
+    const right = new THREE.Vector3().crossVectors(closest.tangent, new THREE.Vector3(0, 1, 0)).normalize();
+    const safeLane = THREE.MathUtils.clamp(this.laneOffset * 0.45, -2.0, 2.0);
+    const resetPos = closest.point.clone().addScaledVector(right, safeLane);
+    resetPos.y = this.track.sampleGroundHeight(resetPos.x, resetPos.z) + 0.68;
+
+    const flatTan = new THREE.Vector3(closest.tangent.x, 0, closest.tangent.z).normalize();
+    const yaw = Math.atan2(flatTan.x, flatTan.z);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+
+    const jPos = new j.RVec3(resetPos.x, resetPos.y, resetPos.z);
+    const jRot = new j.Quat(q.x, q.y, q.z, q.w);
+    const initVel = new j.Vec3(flatTan.x * 10, 0, flatTan.z * 10);
+    const zeroA = new j.Vec3(0, 0, 0);
+    this.world.bodyInterface.SetPositionRotationAndVelocity(this.bodyId, jPos, jRot, initVel, zeroA);
+    this.world.bodyInterface.ActivateBody(this.bodyId);
+    j.destroy(jPos);
+    j.destroy(jRot);
+    j.destroy(initVel);
+    j.destroy(zeroA);
+
+    this.position.copy(resetPos);
+    this.heading = yaw;
+    this.stuckTimer = 0;
+  }
+
+  /** Applies physics-based steering, gate centering, post/car avoidance & 2s unstuck reset before world.step() */
+  public stepPhysics(
+    dt: number,
+    allowDrive: boolean,
+    playerProgress: number,
+    raceTimeMs: number,
+    otherRacers: { id: string; x: number; z: number }[] = []
+  ) {
     const j = this.world.jolt;
     const bi = this.world.bodyInterface;
 
@@ -1268,6 +1380,7 @@ export class AIRacer {
       j.destroy(stopV);
       j.destroy(zeroA);
       this.speedMs = 0;
+      this.stuckTimer = 0;
       return;
     }
 
@@ -1275,6 +1388,18 @@ export class AIRacer {
     const closest = this.track.getClosestTrackT(this.position);
     const prevT = this.splineT;
     this.splineT = closest.t;
+
+    // 2-second unstuck recovery: if AI is nearly stopped (< 2.2 m/s) for 2s, reset cleanly onto track
+    const actualSpeed = Math.hypot(curVx, curVz);
+    if (actualSpeed < 2.2) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer >= 2.0) {
+        this.resetToTrack(closest);
+        return;
+      }
+    } else {
+      this.stuckTimer = 0;
+    }
 
     if (this.splineT > 0.42 && this.splineT < 0.62) {
       this.hasPassedHalfway = true;
@@ -1288,31 +1413,80 @@ export class AIRacer {
       }
     }
 
-    // Look ahead along the spline for smooth cornering & lane targeting
-    const lookAheadT = (this.splineT + 0.028) % 1;
-    const farAheadT = (this.splineT + 0.055) % 1;
-    const targetPt = this.track.curve.getPointAt(lookAheadT);
+    // Look ahead along the spline; use tighter look-ahead on sharp corners so AI doesn't cut inside/outside posts
     const tanNow = this.track.curve.getTangentAt(this.splineT).normalize();
+    const farAheadT = (this.splineT + 0.05) % 1;
     const tanFar = this.track.curve.getTangentAt(farAheadT).normalize();
-    const right = new THREE.Vector3().crossVectors(tanNow, new THREE.Vector3(0, 1, 0)).normalize();
-    targetPt.addScaledVector(right, this.laneOffset);
-
     const turnSharpness = 1 - Math.max(0, tanNow.dot(tanFar));
+    const lookAheadDelta = THREE.MathUtils.lerp(0.026, 0.016, THREE.MathUtils.clamp(turnSharpness * 3.5, 0, 1));
+    const lookAheadT = (this.splineT + lookAheadDelta) % 1;
+    const targetPt = this.track.curve.getPointAt(lookAheadT);
+    const tanLook = this.track.curve.getTangentAt(lookAheadT).normalize();
+    const rightLook = new THREE.Vector3().crossVectors(tanLook, new THREE.Vector3(0, 1, 0)).normalize();
+
+    // Aim through gate center area whenever approaching any checkpoint gate
+    let nearGate = false;
+    for (const cp of this.track.checkpoints) {
+      const dtGate = (cp.t - this.splineT + 1) % 1;
+      if (dtGate < 0.045 || dtGate > 0.985) {
+        nearGate = true;
+        break;
+      }
+    }
+    const effectiveLane = nearGate
+      ? THREE.MathUtils.clamp(this.laneOffset * 0.48, -2.0, 2.0)
+      : this.laneOffset;
+    targetPt.addScaledVector(rightLook, effectiveLane);
+
     const diff = playerProgress - this.getProgress();
     const rubberBand = THREE.MathUtils.clamp(diff * 8, -5, 7);
     const targetSpeed = Math.max(
-      18,
-      (this.baseMaxSpeed + rubberBand) * (1 - turnSharpness * 1.4)
+      17,
+      (this.baseMaxSpeed + rubberBand) * (1 - turnSharpness * 1.65)
     );
 
     const toTarget = new THREE.Vector3(targetPt.x - this.position.x, 0, targetPt.z - this.position.z);
     const distToTarget = Math.max(0.01, toTarget.length());
     toTarget.divideScalar(distToTarget);
 
-    // Smoothly steer horizontal velocity via force-like acceleration (preserving Jolt collision impulses!)
+    // Obstacle & gate post avoidance: steer smoothly away from any nearby post/rock in path
+    const avoid = new THREE.Vector3();
+    for (const obs of this.track.obstacles) {
+      const ox = this.position.x - obs.x;
+      const oz = this.position.z - obs.z;
+      const safeDist = obs.radius + (obs.kind === 'gate' ? 4.2 : 3.2);
+      const dSq = ox * ox + oz * oz;
+      if (dSq < safeDist * safeDist && dSq > 0.0001) {
+        const d = Math.sqrt(dSq);
+        const weight = ((safeDist - d) / safeDist) * 1.45;
+        avoid.x += (ox / d) * weight;
+        avoid.z += (oz / d) * weight;
+      }
+    }
+
+    // Car-to-car avoidance: maintain clean lateral space around player & sibling AI cars
+    for (const other of otherRacers) {
+      if (other.id === this.id) continue;
+      const ox = this.position.x - other.x;
+      const oz = this.position.z - other.z;
+      const carSafe = 5.4;
+      const dSq = ox * ox + oz * oz;
+      if (dSq < carSafe * carSafe && dSq > 0.0001) {
+        const d = Math.sqrt(dSq);
+        const weight = ((carSafe - d) / carSafe) * 1.1;
+        avoid.x += (ox / d) * weight;
+        avoid.z += (oz / d) * weight;
+      }
+    }
+
+    if (avoid.lengthSq() > 0.0001) {
+      toTarget.add(avoid).normalize();
+    }
+
+    // Smoothly steer horizontal velocity via frame-rate independent exponential blend (preserving Jolt collisions!)
     const desiredVx = toTarget.x * targetSpeed;
     const desiredVz = toTarget.z * targetSpeed;
-    const blend = Math.min(1, dt * 3.2);
+    const blend = 1 - Math.exp(-3.4 * dt);
     const nextVx = THREE.MathUtils.lerp(curVx, desiredVx, blend);
     const nextVz = THREE.MathUtils.lerp(curVz, desiredVz, blend);
 
