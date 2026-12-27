@@ -17,6 +17,7 @@ interface RaceHUDProps {
   minimapPoints: MinimapPoint[];
   onCycleCamera: () => void;
   onCycleQuality: () => void;
+  onToggleMotionBlur: () => void;
   onResetVehicle: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
@@ -27,6 +28,7 @@ export function RaceHUD({
   minimapPoints,
   onCycleCamera,
   onCycleQuality,
+  onToggleMotionBlur,
   onResetVehicle,
   onToggleMute,
   onTogglePause,
@@ -148,6 +150,17 @@ export function RaceHUD({
               className="hud-panel flex h-10 cursor-pointer items-center justify-center rounded-xl px-2.5 font-mono text-[11px] font-bold tracking-wider text-amber-300 uppercase transition hover:border-amber-400/60"
             >
               {telemetry.quality === 'medium' ? 'MED' : telemetry.quality.toUpperCase()}
+            </button>
+            <button
+              onClick={onToggleMotionBlur}
+              title="Toggle Motion Blur ON/OFF"
+              className={`hud-panel flex h-10 cursor-pointer items-center justify-center rounded-xl px-2.5 font-mono text-[10px] font-bold tracking-wider uppercase transition hover:border-amber-400/60 ${
+                telemetry.motionBlurEnabled && telemetry.quality !== 'low'
+                  ? 'text-amber-200'
+                  : 'text-amber-100/45'
+              }`}
+            >
+              MB {telemetry.motionBlurEnabled && telemetry.quality !== 'low' ? 'ON' : 'OFF'}
             </button>
             <IconButton onClick={onCycleCamera} title="Switch Camera (C)">
               <Camera className="h-4 w-4" />
