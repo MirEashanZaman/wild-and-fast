@@ -24,6 +24,11 @@ export class DesertParticleSystem {
   private readonly driftColor = new THREE.Color('#e8c391');
   private readonly nitroColor = new THREE.Color('#38bdf8');
 
+  // Ambient sun-lit wind-blown desert dust motes floating around the camera
+  private windMotes: THREE.Points;
+  private readonly moteCount = 320;
+  private readonly moteBox = 75;
+
   constructor(scene: THREE.Scene) {
     const geo = new THREE.DodecahedronGeometry(0.45, 0);
     const mat = new THREE.MeshStandardMaterial({
@@ -57,6 +62,27 @@ export class DesertParticleSystem {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
 
     scene.add(this.mesh);
+
+    // Build ambient drifting desert sand motes
+    const motePositions = new Float32Array(this.moteCount * 3);
+    for (let i = 0; i < this.moteCount; i++) {
+      motePositions[i * 3] = (Math.random() - 0.5) * this.moteBox;
+      motePositions[i * 3 + 1] = Math.random() * 14 + 0.5;
+      motePositions[i * 3 + 2] = (Math.random() - 0.5) * this.moteBox;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: '#fde2b2',
+      size: 0.22,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.windMotes = new THREE.Points(moteGeo, moteMat);
+    this.windMotes.frustumCulled = false;
+    scene.add(this.windMotes);
   }
 
   public emitDust(origin: THREE.Vector3, isDrift: boolean) {
@@ -92,7 +118,27 @@ export class DesertParticleSystem {
     p.color.copy(this.nitroColor);
   }
 
-  public update(dt: number) {
+  public update(dt: number, anchorPos?: THREE.Vector3) {
+    if (anchorPos) {
+      const posAttr = this.windMotes.geometry.attributes.position as THREE.BufferAttribute;
+      const half = this.moteBox * 0.5;
+      for (let i = 0; i < this.moteCount; i++) {
+        let x = posAttr.getX(i) + dt * 5.2;
+        let y = posAttr.getY(i) + Math.sin(i + x * 0.15) * dt * 0.6;
+        let z = posAttr.getZ(i) + dt * 2.1;
+
+        if (x - anchorPos.x > half) x -= this.moteBox;
+        if (x - anchorPos.x < -half) x += this.moteBox;
+        if (z - anchorPos.z > half) z -= this.moteBox;
+        if (z - anchorPos.z < -half) z += this.moteBox;
+        if (y > anchorPos.y + 16 || y < anchorPos.y - 1) {
+          y = anchorPos.y + 0.8 + Math.random() * 13;
+        }
+        posAttr.setXYZ(i, x, y, z);
+      }
+      posAttr.needsUpdate = true;
+    }
+
     for (let i = 0; i < this.maxCount; i++) {
       const p = this.particles[i];
       if (!p.alive) {
@@ -136,5 +182,8 @@ export class DesertParticleSystem {
     scene.remove(this.mesh);
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
+    scene.remove(this.windMotes);
+    this.windMotes.geometry.dispose();
+    (this.windMotes.material as THREE.Material).dispose();
   }
 }
