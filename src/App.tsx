@@ -37,6 +37,7 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   wrongWay: false,
   cameraMode: 'chase',
   quality: loadSavedQuality(),
+  fps: 60,
   muted: false,
   racers: [],
   nextCheckpointPos: { x: 0, z: 0 },
