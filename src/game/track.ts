@@ -131,7 +131,7 @@ export function buildDesertTrack(
 
   // 1. Desert Terrain Mesh with 3-Texture Poly Haven PBR Anti-Tiling Shader + Natural Dunes + Rapier Trimesh
   const terrainSize = 720;
-  const terrainSegs = 152;
+  const terrainSegs = 112;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSegs, terrainSegs);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -363,16 +363,22 @@ export function buildDesertTrack(
   // 7. Lightweight Desert Oasis (HDRI IBL water reflection — no planar reflector or water caustics)
   buildDesertOasis(scene, 148, 62, sampleGroundHeight(148, 62));
 
-  // Roadside Rally Pennant Flags & Dakar Corner Chevron Boards on sharp turns
+  // Roadside Rally Pennant Flags & Dakar Corner Chevron Boards (Instanced for 60 FPS!)
   buildRoadsideDetails(scene, curve, roadWidth);
   buildCornerChevrons(scene, curve, roadWidth);
 
-  // Saguaro Cacti, Desert Sagebrush Shrubs & Sculpted PBR Sandstone Boulders
+  // Saguaro Cacti, Desert Sagebrush Shrubs & Sculpted PBR Sandstone Boulders — ALL INSTANCED (~6 draw calls total!)
   const cactusMat = new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 });
   const shrubMat = new THREE.MeshStandardMaterial({ color: '#6b7042', roughness: 0.88 });
   const dryShrubMat = new THREE.MeshStandardMaterial({ color: '#8a764c', roughness: 0.92 });
 
-  for (let i = 0; i < 180; i++) {
+  const cactusMatrices: THREE.Matrix4[] = [];
+  const greenShrubMatrices: THREE.Matrix4[] = [];
+  const dryShrubMatrices: THREE.Matrix4[] = [];
+  const boulderMatrices: THREE.Matrix4[] = [];
+
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 165; i++) {
     const rx = centerX + (seededRand() - 0.5) * 520;
     const rz = centerZ + (seededRand() - 0.5) * 480;
     const { dist } = getClosestSample(rx, rz);
@@ -381,27 +387,80 @@ export function buildDesertTrack(
     const ry = sampleGroundHeight(rx, rz);
     const roll = seededRand();
     if (roll < 0.34) {
-      const cactus = createSaguaroCactus(cactusMat, 0.8 + seededRand() * 0.9, seededRand);
-      cactus.position.set(rx, ry - 0.2, rz);
-      cactus.rotation.y = seededRand() * Math.PI * 2;
-      scene.add(cactus);
+      const s = 0.8 + seededRand() * 0.85;
+      dummy.position.set(rx, ry - 0.15, rz);
+      dummy.rotation.set(0, seededRand() * Math.PI * 2, 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      cactusMatrices.push(dummy.matrix.clone());
     } else if (roll < 0.72) {
-      const shrub = createDesertShrub(
-        seededRand() > 0.4 ? shrubMat : dryShrubMat,
-        0.75 + seededRand() * 1.15,
-        seededRand
-      );
-      shrub.position.set(rx, ry - 0.1, rz);
-      shrub.rotation.y = seededRand() * Math.PI * 2;
-      scene.add(shrub);
+      const s = 0.8 + seededRand() * 1.1;
+      dummy.position.set(rx, ry + 0.15 * s, rz);
+      dummy.rotation.set(0, seededRand() * Math.PI * 2, 0);
+      dummy.scale.set(s * 1.25, s * 0.72, s * 1.15);
+      dummy.updateMatrix();
+      if (seededRand() > 0.4) {
+        greenShrubMatrices.push(dummy.matrix.clone());
+      } else {
+        dryShrubMatrices.push(dummy.matrix.clone());
+      }
     } else {
-      const s = 1.1 + seededRand() * 3.6;
-      const boulder = createSculptedBoulder(s, boulderMat, seededRand);
-      boulder.position.set(rx, ry + s * 0.18, rz);
-      boulder.rotation.set(seededRand() * 0.5, seededRand() * Math.PI * 2, seededRand() * 0.5);
-      scene.add(boulder);
+      const s = 1.1 + seededRand() * 3.4;
+      dummy.position.set(rx, ry + s * 0.16, rz);
+      dummy.rotation.set(seededRand() * 0.5, seededRand() * Math.PI * 2, seededRand() * 0.5);
+      dummy.scale.set(s * (1.15 + seededRand() * 0.3), s * (0.55 + seededRand() * 0.35), s * (0.95 + seededRand() * 0.25));
+      dummy.updateMatrix();
+      boulderMatrices.push(dummy.matrix.clone());
     }
   }
+
+  // Instanced Saguaro Cacti (2 draw calls total: trunks + arms)
+  if (cactusMatrices.length > 0) {
+    const trunkGeo = new THREE.CapsuleGeometry(0.32, 3.8, 4, 7);
+    trunkGeo.translate(0, 2.2, 0);
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, cactusMat, cactusMatrices.length);
+    trunkInst.castShadow = true;
+    trunkInst.receiveShadow = true;
+
+    const armGeo = new THREE.CapsuleGeometry(0.21, 1.35, 3, 6);
+    armGeo.rotateZ(0.25);
+    armGeo.translate(-0.68, 2.45, 0);
+    const armInst = new THREE.InstancedMesh(armGeo, cactusMat, cactusMatrices.length);
+    armInst.castShadow = true;
+
+    cactusMatrices.forEach((m, idx) => {
+      trunkInst.setMatrixAt(idx, m);
+      armInst.setMatrixAt(idx, m);
+    });
+    trunkInst.instanceMatrix.needsUpdate = true;
+    armInst.instanceMatrix.needsUpdate = true;
+    scene.add(trunkInst, armInst);
+  }
+
+  // Instanced Desert Shrubs (2 draw calls total, no shadow cast needed for low bushes)
+  const shrubGeo = new THREE.IcosahedronGeometry(0.85, 1);
+  displaceRockGeometry(shrubGeo, 0.32, 91);
+  const addInstancedGroup = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    mats: THREE.Matrix4[],
+    castShadow: boolean
+  ) => {
+    if (mats.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, mat, mats.length);
+    inst.castShadow = castShadow;
+    inst.receiveShadow = true;
+    mats.forEach((m, idx) => inst.setMatrixAt(idx, m));
+    inst.instanceMatrix.needsUpdate = true;
+    scene.add(inst);
+  };
+  addInstancedGroup(shrubGeo, shrubMat, greenShrubMatrices, false);
+  addInstancedGroup(shrubGeo, dryShrubMat, dryShrubMatrices, false);
+
+  // Instanced Sculpted PBR Sandstone Boulders (1 draw call total!)
+  const boulderGeo = new THREE.IcosahedronGeometry(1.0, 1);
+  displaceRockGeometry(boulderGeo, 0.28, 404);
+  addInstancedGroup(boulderGeo, boulderMat, boulderMatrices, true);
 
   const minimapPoints: MinimapPoint[] = [];
   for (let i = 0; i < 80; i++) {
@@ -783,6 +842,7 @@ function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
   }
 }
 
+/** Instanced Roadside Rally Pennant Flags (3 draw calls total instead of 88) */
 function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, roadWidth: number) {
   const up = new THREE.Vector3(0, 1, 0);
   const poleMat = new THREE.MeshStandardMaterial({ color: '#e4e4e7', roughness: 0.4 });
@@ -790,6 +850,11 @@ function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3,
   const flagAmber = new THREE.MeshStandardMaterial({ color: '#facc15', side: THREE.DoubleSide, roughness: 0.6 });
 
   const count = 44;
+  const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.08, 3.8, 6), poleMat, count);
+  const orangeMats: THREE.Matrix4[] = [];
+  const amberMats: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
+
   for (let i = 0; i < count; i++) {
     const t = i / count;
     const pt = curve.getPointAt(t);
@@ -798,18 +863,32 @@ function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3,
     const side = i % 2 === 0 ? 1 : -1;
     const fPos = pt.clone().addScaledVector(right, side * (roadWidth * 0.5 + 2.2));
 
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.8, 6), poleMat);
-    pole.position.set(fPos.x, fPos.y + 1.9, fPos.z);
-    scene.add(pole);
+    dummy.position.set(fPos.x, fPos.y + 1.9, fPos.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    poleInst.setMatrixAt(i, dummy.matrix);
 
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.75), i % 3 === 0 ? flagAmber : flagOrange);
-    flag.position.set(fPos.x + right.x * side * 0.7, fPos.y + 3.2, fPos.z + right.z * side * 0.7);
-    flag.lookAt(fPos.x + tan.x, fPos.y + 3.2, fPos.z + tan.z);
-    scene.add(flag);
+    dummy.position.set(fPos.x + right.x * side * 0.7, fPos.y + 3.2, fPos.z + right.z * side * 0.7);
+    dummy.lookAt(fPos.x + tan.x, fPos.y + 3.2, fPos.z + tan.z);
+    dummy.updateMatrix();
+    if (i % 3 === 0) amberMats.push(dummy.matrix.clone());
+    else orangeMats.push(dummy.matrix.clone());
   }
+  poleInst.instanceMatrix.needsUpdate = true;
+  scene.add(poleInst);
+
+  const flagGeo = new THREE.PlaneGeometry(1.4, 0.75);
+  const oInst = new THREE.InstancedMesh(flagGeo, flagOrange, orangeMats.length);
+  orangeMats.forEach((m, idx) => oInst.setMatrixAt(idx, m));
+  oInst.instanceMatrix.needsUpdate = true;
+  const aInst = new THREE.InstancedMesh(flagGeo, flagAmber, amberMats.length);
+  amberMats.forEach((m, idx) => aInst.setMatrixAt(idx, m));
+  aInst.instanceMatrix.needsUpdate = true;
+  scene.add(oInst, aInst);
 }
 
-/** Places high-visibility Dakar rally corner chevron boards along sharp outside turns */
+/** Instanced Dakar rally corner chevron boards along sharp outside turns (2 draw calls total) */
 function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, roadWidth: number) {
   const up = new THREE.Vector3(0, 1, 0);
   const canvas = document.createElement('canvas');
@@ -836,6 +915,12 @@ function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, 
   const boardMat = new THREE.MeshStandardMaterial({ map: chevTex, roughness: 0.45 });
   const postMat = new THREE.MeshStandardMaterial({ color: '#52525b', roughness: 0.6, metalness: 0.5 });
 
+  const panelMats: THREE.Matrix4[] = [];
+  const postMats: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
+  const postLocalL = new THREE.Vector3(-0.9, 0.7, 0);
+  const postLocalR = new THREE.Vector3(0.9, 0.7, 0);
+
   const samples = 110;
   for (let i = 0; i < samples; i++) {
     const t = i / samples;
@@ -845,24 +930,36 @@ function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, 
     const crossY = new THREE.Vector3().crossVectors(tanNow, tanNext).y;
     if (Math.abs(crossY) < 0.075) continue;
 
-    // Place chevron on the OUTSIDE of the bend facing oncoming racers
     const outsideSign = crossY > 0 ? 1 : -1;
     const pt = curve.getPointAt(t);
     const right = new THREE.Vector3().crossVectors(tanNow, up).normalize();
     const bPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 1.8));
 
-    const board = new THREE.Group();
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.25, 0.14), boardMat);
-    panel.position.y = 1.65;
-    panel.castShadow = true;
-    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 6), postMat);
-    p1.position.set(-0.9, 0.7, 0);
-    const p2 = p1.clone();
-    p2.position.x = 0.9;
-    board.add(panel, p1, p2);
-    board.position.copy(bPos);
-    board.lookAt(pt.clone().addScaledVector(tanNow, -14));
-    scene.add(board);
+    dummy.position.set(bPos.x, bPos.y + 1.65, bPos.z);
+    dummy.lookAt(pt.x - tanNow.x * 14, bPos.y + 1.65, pt.z - tanNow.z * 14);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    panelMats.push(dummy.matrix.clone());
+
+    const baseMatrix = new THREE.Matrix4().compose(
+      bPos,
+      dummy.quaternion,
+      new THREE.Vector3(1, 1, 1)
+    );
+    postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalL.x, postLocalL.y, 0)));
+    postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalR.x, postLocalR.y, 0)));
+  }
+
+  if (panelMats.length > 0) {
+    const pInst = new THREE.InstancedMesh(new THREE.BoxGeometry(2.8, 1.25, 0.14), boardMat, panelMats.length);
+    pInst.castShadow = true;
+    panelMats.forEach((m, idx) => pInst.setMatrixAt(idx, m));
+    pInst.instanceMatrix.needsUpdate = true;
+
+    const postInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 6), postMat, postMats.length);
+    postMats.forEach((m, idx) => postInst.setMatrixAt(idx, m));
+    postInst.instanceMatrix.needsUpdate = true;
+    scene.add(pInst, postInst);
   }
 }
 
