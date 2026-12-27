@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { DesertRacingEngine, loadBestTimes, loadSavedQuality } from './game/engine';
+import { DesertRacingEngine, loadBestTimes, loadSavedMotionBlur, loadSavedQuality } from './game/engine';
 import type {
   BestTimeEntry,
   MinimapPoint,
@@ -37,6 +37,7 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   wrongWay: false,
   cameraMode: 'chase',
   quality: loadSavedQuality(),
+  motionBlurEnabled: loadSavedMotionBlur(),
   fps: 60,
   muted: false,
   racers: [],
@@ -133,11 +134,13 @@ export function App() {
             config={config}
             bestTimes={bestTimes}
             quality={telemetry.quality}
+            motionBlurEnabled={telemetry.motionBlurEnabled}
             muted={telemetry.muted}
             onSelectVehicle={handleSelectVehicle}
             onChangeMode={handleChangeMode}
             onChangeLaps={handleChangeLaps}
             onChangeQuality={(q) => engineRef.current?.setQuality(q)}
+            onToggleMotionBlur={() => engineRef.current?.toggleMotionBlur()}
             onToggleMute={() => engineRef.current?.toggleMute()}
             onStart={handleStartRace}
           />
@@ -150,6 +153,7 @@ export function App() {
           minimapPoints={minimapPoints}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onCycleQuality={() => engineRef.current?.cycleQuality()}
+          onToggleMotionBlur={() => engineRef.current?.toggleMotionBlur()}
           onResetVehicle={() => engineRef.current?.resetVehicleOnTrack()}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onTogglePause={() => engineRef.current?.togglePause()}
