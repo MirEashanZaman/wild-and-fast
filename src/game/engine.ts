@@ -287,6 +287,7 @@ export class DesertRacingEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
 
     this.lastTime = performance.now();
     this.emitTelemetry();
@@ -302,6 +303,11 @@ export class DesertRacingEngine {
   }
 
   public startRace(config: RaceConfig) {
+    // Release focus from any clicked UI button so Space/Enter never re-trigger menu clicks
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    this.keys.clear();
     this.audio.unlock();
     this.config = { ...config };
     this.tireTracks?.reset();
@@ -936,12 +942,17 @@ export class DesertRacingEngine {
     this.keys.delete(e.code);
   };
 
+  private handleWindowBlur = () => {
+    this.keys.clear();
+  };
+
   public dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
     this.audio.dispose();
     this.tireTracks?.dispose(this.scene);
     this.particles?.dispose(this.scene);
