@@ -6,7 +6,7 @@ import * as THREE from 'three';
  * behind all 4 grounded wheels, intensifying when drifting or braking.
  */
 export class DesertTireTracks {
-  private readonly maxQuads = 760;
+  private readonly maxQuads = 960;
   private quadCursor = 0;
 
   private positions: Float32Array;
