@@ -19,6 +19,8 @@ export class DesertAudioEngine {
 
   private boostOsc: OscillatorNode | null = null;
   private boostGain: GainNode | null = null;
+  private nitroWhooshFilter: BiquadFilterNode | null = null;
+  private nitroWhooshGain: GainNode | null = null;
 
   public muted = false;
   private initialized = false;
@@ -88,7 +90,7 @@ export class DesertAudioEngine {
     this.skidGain.connect(this.masterGain);
     noiseSrc.start();
 
-    // 3. Nitro turbine whine
+    // 3. Nitro turbine whine + rushing air whoosh layer
     this.boostOsc = this.ctx.createOscillator();
     this.boostOsc.type = 'sine';
     this.boostOsc.frequency.value = 340;
@@ -97,6 +99,16 @@ export class DesertAudioEngine {
     this.boostOsc.connect(this.boostGain);
     this.boostGain.connect(this.masterGain);
     this.boostOsc.start();
+
+    this.nitroWhooshFilter = this.ctx.createBiquadFilter();
+    this.nitroWhooshFilter.type = 'bandpass';
+    this.nitroWhooshFilter.frequency.value = 480;
+    this.nitroWhooshFilter.Q.value = 0.85;
+    this.nitroWhooshGain = this.ctx.createGain();
+    this.nitroWhooshGain.gain.value = 0;
+    noiseSrc.connect(this.nitroWhooshFilter);
+    this.nitroWhooshFilter.connect(this.nitroWhooshGain);
+    this.nitroWhooshGain.connect(this.masterGain);
 
     this.initialized = true;
   }
@@ -108,7 +120,13 @@ export class DesertAudioEngine {
     }
   }
 
-  public update(rpm: number, speedKmh: number, isDrifting: boolean, isBoosting: boolean, active: boolean) {
+  public update(
+    rpm: number,
+    speedKmh: number,
+    isDrifting: boolean,
+    nitroIntensity: number,
+    active: boolean
+  ) {
     if (!this.initialized || !this.ctx || !this.engineOsc1 || !this.engineOsc2 || !this.engineFilter || !this.engineGain) {
       return;
     }
@@ -118,14 +136,17 @@ export class DesertAudioEngine {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       this.skidGain?.gain.setTargetAtTime(0, now, 0.08);
       this.boostGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.nitroWhooshGain?.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
+
+    const nitroLevel = Math.max(0, Math.min(1.4, nitroIntensity));
 
     // Engine pitch & tone tied smoothly to RPM + speed
     const baseFreq = 52 + rpm * 155 + (speedKmh / 220) * 35;
     this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
     this.engineOsc2.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.04);
-    this.engineFilter.frequency.setTargetAtTime(240 + rpm * 1100 + (isBoosting ? 420 : 0), now, 0.05);
+    this.engineFilter.frequency.setTargetAtTime(240 + rpm * 1100 + nitroLevel * 420, now, 0.05);
     this.engineGain.gain.setTargetAtTime(0.14 + rpm * 0.14, now, 0.05);
 
     // Sand drift noise
@@ -133,9 +154,48 @@ export class DesertAudioEngine {
     this.skidGain?.gain.setTargetAtTime(targetSkid, now, 0.06);
     this.skidFilter?.frequency.setTargetAtTime(750 + speedKmh * 4.5, now, 0.06);
 
-    // Nitro whine
-    this.boostGain?.gain.setTargetAtTime(isBoosting ? 0.1 : 0, now, 0.06);
-    this.boostOsc?.frequency.setTargetAtTime(isBoosting ? 360 + speedKmh * 2.4 : 260, now, 0.08);
+    // Nitro turbine + rushing jet whoosh (smooth ramp on start & quick fade on release)
+    this.boostGain?.gain.setTargetAtTime(nitroLevel * 0.055, now, 0.06);
+    this.boostOsc?.frequency.setTargetAtTime(nitroLevel > 0.02 ? 320 + speedKmh * 2.1 : 240, now, 0.08);
+    this.nitroWhooshGain?.gain.setTargetAtTime(Math.min(0.32, nitroLevel * 0.24), now, 0.07);
+    this.nitroWhooshFilter?.frequency.setTargetAtTime(380 + speedKmh * 3.4 + nitroLevel * 280, now, 0.06);
+  }
+
+  /** Short ignition whoosh burst played once when nitro engages */
+  public playNitroIgnition() {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.28;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) {
+      ch[i] = Math.random() * 2 - 1;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.1;
+    filter.frequency.setValueAtTime(180, now);
+    filter.frequency.exponentialRampToValueAtTime(1150, now + 0.11);
+    filter.frequency.exponentialRampToValueAtTime(420, now + dur);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.34, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+    src.start(now);
+    src.stop(now + dur + 0.02);
   }
 
   public playCountdownBeep(isGo: boolean) {
