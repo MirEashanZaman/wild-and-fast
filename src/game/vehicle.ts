@@ -101,7 +101,8 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   root.add(bodyGroup);
 
   const isTruck = spec.id === 'baja-titan';
-  const glbScale = isTruck ? 1.92 : spec.id === 'mirage-gt' ? 1.72 : 1.82;
+  const glbScale = isTruck ? 1.78 : spec.id === 'mirage-gt' ? 1.62 : 1.68;
+  const glbOffsetY = -0.36;
   const glbUrl = overrideGlbUrl ?? GLB_URLS[spec.id];
 
   // Shared high-craft PBR materials for accessories & suspension
@@ -161,32 +162,46 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   contactAO.position.set(0, -0.34, 0);
   root.add(contactAO);
 
-  // Subtle reflective glass windshield visor & rally lightbar fitted over cabin
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.44, 0.08), glassMat);
-  windshield.position.set(0, 1.08, 0.68);
-  windshield.rotation.x = -0.36;
+  // Millimeter-aligned exterior accessories derived from exact GLB body bounds
+  // GLB body: X [-0.75..0.75], Y [0.40..1.55], Z [-1.40..1.40]
+  const frontBumperZ = 1.41 * glbScale;
+  const rearBumperZ = -1.41 * glbScale;
+  const bodyHalfW = 0.75 * glbScale;
+  const roofTopY = 1.55 * glbScale + glbOffsetY;
+
+  // Glossy tinted clearcoat windshield glass flush with cab front
+  const windshield = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyHalfW * 1.48, 0.42 * glbScale, 0.06),
+    glassMat
+  );
+  windshield.position.set(0, 1.18 * glbScale + glbOffsetY, 0.62 * glbScale);
+  windshield.rotation.x = -0.38;
   bodyGroup.add(windshield);
 
-  const lightBar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.09, 0.12), headlightMat);
-  lightBar.position.set(0, 1.38, 0.42);
+  // Roof-mounted rally LED lightbar
+  const lightBar = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyHalfW * 1.25, 0.1, 0.14),
+    headlightMat
+  );
+  lightBar.position.set(0, roofTopY + 0.07, 0.34 * glbScale);
   bodyGroup.add(lightBar);
 
-  // Headlights (+Z front) & dynamic Brake Lights (-Z rear)
-  const hlGeo = new THREE.BoxGeometry(0.32, 0.14, 0.08);
+  // Headlights (+Z front bumper) & dynamic Brake Lights (-Z rear tailgate)
+  const hlGeo = new THREE.BoxGeometry(0.34, 0.16, 0.09);
   const hlL = new THREE.Mesh(hlGeo, headlightMat);
-  hlL.position.set(0.62, 0.54, 1.98);
+  hlL.position.set(bodyHalfW * 0.68, 0.66 * glbScale + glbOffsetY, frontBumperZ + 0.02);
   const hlR = hlL.clone();
-  hlR.position.x = -0.62;
+  hlR.position.x = -bodyHalfW * 0.68;
   bodyGroup.add(hlL, hlR);
 
-  const blGeo = new THREE.BoxGeometry(0.36, 0.14, 0.08);
+  const blGeo = new THREE.BoxGeometry(0.38, 0.16, 0.09);
   const blL = new THREE.Mesh(blGeo, brakeLights);
-  blL.position.set(0.62, 0.56, -1.94);
+  blL.position.set(bodyHalfW * 0.68, 0.7 * glbScale + glbOffsetY, rearBumperZ - 0.02);
   const blR = blL.clone();
-  blR.position.x = -0.62;
+  blR.position.x = -bodyHalfW * 0.68;
   bodyGroup.add(blL, blR);
 
-  // Twin exhausts & dual-layer animated HDR nitro jet flames + dynamic rear exhaust glow light
+  // Twin chrome exhausts & dual-layer animated HDR nitro jet flames + dynamic rear exhaust glow light
   const nitroFlames: THREE.Group[] = [];
   const outerFlameMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color('#38bdf8').multiplyScalar(2.6),
@@ -213,19 +228,19 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   for (const side of [-0.42, 0.42]) {
     const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8), chromeMat);
     pipe.rotation.x = Math.PI / 2;
-    pipe.position.set(side, 0.24, -1.96);
+    pipe.position.set(side, 0.42 * glbScale + glbOffsetY, rearBumperZ - 0.06);
     bodyGroup.add(pipe);
 
     const flameGroup = new THREE.Group();
-    flameGroup.position.set(side, 0.24, -2.1);
+    flameGroup.position.set(side, 0.42 * glbScale + glbOffsetY, rearBumperZ - 0.22);
     flameGroup.add(new THREE.Mesh(outerGeo, outerFlameMat), new THREE.Mesh(innerGeo, innerCoreMat));
     flameGroup.visible = false;
     bodyGroup.add(flameGroup);
     nitroFlames.push(flameGroup);
   }
 
-  const nitroLight = new THREE.PointLight('#38bdf8', 0, 9, 2);
-  nitroLight.position.set(0, 0.35, -2.55);
+  const nitroLight = new THREE.PointLight('#38bdf8', 0, 10, 2);
+  nitroLight.position.set(0, 0.55 * glbScale + glbOffsetY, rearBumperZ - 0.65);
   bodyGroup.add(nitroLight);
 
   // 4 Detached Wheel Visuals + Visible Animated Coilover & A-Arm Suspension
@@ -233,14 +248,15 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   const fallbackTireMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.9 });
   const fallbackRimMat = new THREE.MeshStandardMaterial({ color: '#d4d4d8', roughness: 0.25, metalness: 0.85 });
 
-  const trackHalf = isTruck ? 1.06 : spec.id === 'mirage-gt' ? 0.96 : 1.01;
-  const frontZ = isTruck ? 1.56 : spec.id === 'mirage-gt' ? 1.4 : 1.48;
-  const rearZ = isTruck ? -1.32 : spec.id === 'mirage-gt' ? -1.18 : -1.25;
+  // Exact scaled GLB wheel-well coordinates (GLB hubs: X=±0.55, frontZ=0.857, rearZ=-0.657)
+  const trackHalf = 0.55 * glbScale;
+  const frontZ = 0.857 * glbScale;
+  const rearZ = -0.657 * glbScale;
   const anchors = [
-    new THREE.Vector3(0.42, 0.34, frontZ),
-    new THREE.Vector3(-0.42, 0.34, frontZ),
-    new THREE.Vector3(0.42, 0.34, rearZ),
-    new THREE.Vector3(-0.42, 0.34, rearZ),
+    new THREE.Vector3(trackHalf * 0.42, 0.34, frontZ),
+    new THREE.Vector3(-trackHalf * 0.42, 0.34, frontZ),
+    new THREE.Vector3(trackHalf * 0.42, 0.34, rearZ),
+    new THREE.Vector3(-trackHalf * 0.42, 0.34, rearZ),
   ];
 
   for (let i = 0; i < 4; i++) {
@@ -362,7 +378,7 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
 
       // Mount GLB body & underside onto bodyGroup aligned with Rapier chassis
       glbScene.scale.setScalar(glbScale);
-      glbScene.position.set(0, -0.26, -0.06);
+      glbScene.position.set(0, glbOffsetY, 0);
       bodyGroup.add(glbScene);
     })
     .catch(() => {
@@ -458,9 +474,9 @@ export class PlayerVehicle {
     this.meshBundle = buildCarMesh(this.spec);
     scene.add(this.meshBundle.root);
 
-    const forward = new THREE.Vector3(0, 0, 1);
     const flatTan = new THREE.Vector3(spawnTangent.x, 0, spawnTangent.z).normalize();
-    const q = new THREE.Quaternion().setFromUnitVectors(forward, flatTan);
+    const yaw = Math.atan2(flatTan.x, flatTan.z);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
 
     const bodyDesc = rapier.RigidBodyDesc.dynamic()
       .setTranslation(spawnPos.x, spawnPos.y + 1.2, spawnPos.z)
@@ -485,9 +501,10 @@ export class PlayerVehicle {
     this.controller.indexUpAxis = 1;
 
     const isTruck = this.spec.id === 'baja-titan';
-    const trackHalf = isTruck ? 1.06 : this.spec.id === 'mirage-gt' ? 0.96 : 1.01;
-    const frontZ = isTruck ? 1.56 : this.spec.id === 'mirage-gt' ? 1.4 : 1.48;
-    const rearZ = isTruck ? -1.32 : this.spec.id === 'mirage-gt' ? -1.18 : -1.25;
+    const glbScale = isTruck ? 1.78 : this.spec.id === 'mirage-gt' ? 1.62 : 1.68;
+    const trackHalf = 0.55 * glbScale;
+    const frontZ = 0.857 * glbScale;
+    const rearZ = -0.657 * glbScale;
     const attachY = 0.24;
 
     this.wheelOffsets = [
@@ -523,7 +540,10 @@ export class PlayerVehicle {
 
   public resetTo(pos: THREE.Vector3, tangent: THREE.Vector3) {
     const flatTan = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), flatTan);
+    const q = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      Math.atan2(flatTan.x, flatTan.z)
+    );
 
     this.chassisBody.setTranslation({ x: pos.x, y: pos.y + 1.15, z: pos.z }, true);
     this.chassisBody.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
@@ -784,9 +804,10 @@ export class AIRacer {
     scene.add(this.meshBundle.root);
 
     const isTruck = vehicleId === 'baja-titan';
-    const trackHalf = isTruck ? 1.06 : vehicleId === 'mirage-gt' ? 0.96 : 1.01;
-    const frontZ = isTruck ? 1.56 : vehicleId === 'mirage-gt' ? 1.4 : 1.48;
-    const rearZ = isTruck ? -1.32 : vehicleId === 'mirage-gt' ? -1.18 : -1.25;
+    const glbScale = isTruck ? 1.78 : vehicleId === 'mirage-gt' ? 1.62 : 1.68;
+    const trackHalf = 0.55 * glbScale;
+    const frontZ = 0.857 * glbScale;
+    const rearZ = -0.657 * glbScale;
     const offsets = [
       new THREE.Vector3(trackHalf, -0.16, frontZ),
       new THREE.Vector3(-trackHalf, -0.16, frontZ),
