@@ -292,6 +292,8 @@ export function buildDesertTrack(
     normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: loadRockTex('/assets/textures/rock_boulder_dry_rough_1k.jpg', false, 3, 2),
     roughness: 1.0,
+    aoMap: loadRockTex('/assets/textures/rock_boulder_dry_ao_1k.jpg', false, 3, 2),
+    aoMapIntensity: 0.88,
     metalness: 0.03,
   });
   const boulderMat = new THREE.MeshStandardMaterial({
@@ -301,6 +303,8 @@ export function buildDesertTrack(
     normalScale: new THREE.Vector2(1.55, 1.55),
     roughnessMap: loadRockTex('/assets/textures/rock_boulder_dry_rough_1k.jpg', false, 1.5, 1.5),
     roughness: 1.0,
+    aoMap: loadRockTex('/assets/textures/rock_boulder_dry_ao_1k.jpg', false, 1.5, 1.5),
+    aoMapIntensity: 0.9,
     metalness: 0.03,
   });
 
