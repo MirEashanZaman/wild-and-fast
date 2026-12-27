@@ -6,22 +6,19 @@ import type { DesertTrack } from './track';
 import { applyFresnelEffect } from './shaders';
 import { createContactAOTexture } from './textures';
 
-const GLB_URLS: Record<VehicleId, string> = {
-  'dune-viper': '/assets/cars/vehicle-truck-yellow.glb',
-  'baja-titan': '/assets/cars/vehicle-truck-red.glb',
-  'mirage-gt': '/assets/cars/vehicle-truck-purple.glb',
+const DETAILED_4X4_GLB_URL = '/assets/cars/off_road_4x4_racer_with_4_different_skins.glb';
+
+const PLAYER_LIVERY_TINTS: Record<VehicleId, string> = {
+  'dune-viper': '#f59e0b', // Mojave Gold
+  'baja-titan': '#dc2626', // Baja Crimson
+  'mirage-gt': '#06b6d4',  // Dakar Cyan
 };
 
-const ALL_CAR_GLB_URLS = [
-  '/assets/cars/vehicle-truck-yellow.glb',
-  '/assets/cars/vehicle-truck-red.glb',
-  '/assets/cars/vehicle-truck-green.glb',
-  '/assets/cars/vehicle-truck-purple.glb',
-];
+const ALL_AI_LIVERY_TINTS = ['#22c55e', '#3b82f6', '#a855f7', '#f97316', '#dc2626', '#f59e0b'];
 
-export function getDistinctAIGlbUrls(playerVehicleId: VehicleId): string[] {
-  const playerUrl = GLB_URLS[playerVehicleId];
-  return ALL_CAR_GLB_URLS.filter((u) => u !== playerUrl);
+export function getDistinctAILiveryColors(playerVehicleId: VehicleId): string[] {
+  const playerTint = PLAYER_LIVERY_TINTS[playerVehicleId].toLowerCase();
+  return ALL_AI_LIVERY_TINTS.filter((c) => c.toLowerCase() !== playerTint);
 }
 
 const gltfLoader = new GLTFLoader();
@@ -97,36 +94,26 @@ export interface CarMeshBundle {
 }
 
 /**
- * Builds a detailed off-road desert rally car using Kenney's GLB off-road truck models
- * upgraded with glossy clearcoat paint, reflective tinted glass, spinning/steering GLB wheels,
- * and real animated visible coilover shocks + A-arm suspension.
+ * Builds a detailed AAA Off-Road 4x4 Rally Racer using the Sketchfab CC-BY GLB
+ * ("Off Road 4X4 racer with 4 different skins" by Duane's Mind), upgraded with
+ * distinct per-racer glossy clearcoat paint, matte black tires, metallic trim,
+ * spinning/steering extracted GLB wheels, and real animated helical coilover suspension.
  * (+Z is forward, +Y is up, +X is left).
  */
-export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMeshBundle {
+export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMeshBundle {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
   const isTruck = spec.id === 'baja-titan';
-  const glbScale = isTruck ? 1.78 : spec.id === 'mirage-gt' ? 1.62 : 1.68;
-  const glbOffsetY = -0.36;
-  const glbUrl = overrideGlbUrl ?? GLB_URLS[spec.id];
+  const targetLength = isTruck ? 4.65 : spec.id === 'mirage-gt' ? 4.25 : 4.42;
+  const paintTint = new THREE.Color(liveryTintHex ?? PLAYER_LIVERY_TINTS[spec.id]);
 
-  // Shared high-craft PBR materials for glass, lights, and metallic suspension
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: '#09111d',
-    roughness: 0.06,
-    metalness: 0.12,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-    envMapIntensity: 1.25,
-    transparent: true,
-    opacity: 0.86,
-  });
+  // Shared high-craft PBR materials for accessories & suspension
   const headlightMat = new THREE.MeshStandardMaterial({
     color: '#fef9c3',
     emissive: '#fef08a',
-    emissiveIntensity: 2.6,
+    emissiveIntensity: 2.4,
     roughness: 0.18,
   });
   const brakeLights = new THREE.MeshStandardMaterial({
@@ -146,13 +133,13 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     metalness: 0.95,
   });
   const springMat = new THREE.MeshStandardMaterial({
-    color: spec.accentColor,
+    color: paintTint,
     roughness: 0.28,
     metalness: 0.55,
   });
 
   // Grounded Soft Contact Shadow plane hugging the sand/road directly under the car
-  const aoGeo = new THREE.PlaneGeometry(3.1, 5.4);
+  const aoGeo = new THREE.PlaneGeometry(3.2, 5.5);
   aoGeo.rotateX(-Math.PI / 2);
   const aoMat = new THREE.MeshBasicMaterial({
     map: getContactAOTexture(),
@@ -168,43 +155,20 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   contactShadow.renderOrder = 1;
   root.add(contactShadow);
 
-  // Millimeter-aligned exterior accessories derived from exact GLB body bounds
-  // GLB body: X [-0.75..0.75], Y [0.40..1.55], Z [-1.40..1.40]
-  const frontBumperZ = 1.41 * glbScale;
-  const rearBumperZ = -1.41 * glbScale;
-  const bodyHalfW = 0.75 * glbScale;
-  const roofTopY = 1.55 * glbScale + glbOffsetY;
-
-  // Glossy tinted clearcoat windshield glass flush with cab front
-  const windshield = new THREE.Mesh(
-    new THREE.BoxGeometry(bodyHalfW * 1.48, 0.42 * glbScale, 0.06),
-    glassMat
-  );
-  windshield.position.set(0, 1.18 * glbScale + glbOffsetY, 0.62 * glbScale);
-  windshield.rotation.x = -0.38;
-  bodyGroup.add(windshield);
-
-  // Roof-mounted rally LED lightbar
-  const lightBar = new THREE.Mesh(
-    new THREE.BoxGeometry(bodyHalfW * 1.25, 0.1, 0.14),
-    headlightMat
-  );
-  lightBar.position.set(0, roofTopY + 0.07, 0.34 * glbScale);
-  bodyGroup.add(lightBar);
-
-  // Headlights (+Z front bumper) & dynamic Brake Lights (-Z rear tailgate)
-  const hlGeo = new THREE.BoxGeometry(0.34, 0.16, 0.09);
+  // Subtle HDR brake-light & headlight emissive lenses aligned to the 4x4 front/rear
+  const halfLen = targetLength * 0.48;
+  const hlGeo = new THREE.BoxGeometry(0.28, 0.14, 0.08);
   const hlL = new THREE.Mesh(hlGeo, headlightMat);
-  hlL.position.set(bodyHalfW * 0.68, 0.66 * glbScale + glbOffsetY, frontBumperZ + 0.02);
+  hlL.position.set(0.68, 0.62, halfLen);
   const hlR = hlL.clone();
-  hlR.position.x = -bodyHalfW * 0.68;
+  hlR.position.x = -0.68;
   bodyGroup.add(hlL, hlR);
 
-  const blGeo = new THREE.BoxGeometry(0.38, 0.16, 0.09);
+  const blGeo = new THREE.BoxGeometry(0.32, 0.14, 0.08);
   const blL = new THREE.Mesh(blGeo, brakeLights);
-  blL.position.set(bodyHalfW * 0.68, 0.7 * glbScale + glbOffsetY, rearBumperZ - 0.02);
+  blL.position.set(0.72, 0.68, -halfLen);
   const blR = blL.clone();
-  blR.position.x = -bodyHalfW * 0.68;
+  blR.position.x = -0.72;
   bodyGroup.add(blL, blR);
 
   // Twin chrome exhausts & dual-layer animated HDR nitro jet flames + dynamic rear exhaust glow light
@@ -231,14 +195,14 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   innerGeo.rotateX(-Math.PI / 2);
   innerGeo.translate(0, 0, -0.4);
 
-  for (const side of [-0.42, 0.42]) {
+  for (const side of [-0.46, 0.46]) {
     const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8), chromeMat);
     pipe.rotation.x = Math.PI / 2;
-    pipe.position.set(side, 0.42 * glbScale + glbOffsetY, rearBumperZ - 0.06);
+    pipe.position.set(side, 0.36, -halfLen - 0.05);
     bodyGroup.add(pipe);
 
     const flameGroup = new THREE.Group();
-    flameGroup.position.set(side, 0.42 * glbScale + glbOffsetY, rearBumperZ - 0.22);
+    flameGroup.position.set(side, 0.36, -halfLen - 0.22);
     flameGroup.add(new THREE.Mesh(outerGeo, outerFlameMat), new THREE.Mesh(innerGeo, innerCoreMat));
     flameGroup.visible = false;
     bodyGroup.add(flameGroup);
@@ -246,7 +210,7 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   }
 
   const nitroLight = new THREE.PointLight('#38bdf8', 0, 10, 2);
-  nitroLight.position.set(0, 0.55 * glbScale + glbOffsetY, rearBumperZ - 0.65);
+  nitroLight.position.set(0, 0.45, -halfLen - 0.65);
   bodyGroup.add(nitroLight);
 
   // 4 Detached Wheel Visuals + Visible Animated Coilover & A-Arm Suspension
@@ -254,10 +218,10 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   const fallbackTireMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.9 });
   const fallbackRimMat = new THREE.MeshStandardMaterial({ color: '#d4d4d8', roughness: 0.25, metalness: 0.85 });
 
-  // Exact scaled GLB wheel-well coordinates (GLB hubs: X=±0.55, frontZ=0.857, rearZ=-0.657)
-  const trackHalf = 0.55 * glbScale;
-  const frontZ = 0.857 * glbScale;
-  const rearZ = -0.657 * glbScale;
+  // Wheel offsets matching the 4x4 Racer's proportions
+  const trackHalf = isTruck ? 1.08 : 1.01;
+  const frontZ = isTruck ? 1.54 : 1.44;
+  const rearZ = isTruck ? -1.46 : -1.36;
   const anchors = [
     new THREE.Vector3(trackHalf * 0.42, 0.34, frontZ),
     new THREE.Vector3(-trackHalf * 0.42, 0.34, frontZ),
@@ -269,7 +233,6 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     const pivot = new THREE.Group();
     const spinGroup = new THREE.Group();
 
-    // Instant fallback wheel (replaced seamlessly by GLB wheel once loaded)
     const fallbackGroup = new THREE.Group();
     fallbackGroup.name = 'fallback-wheel';
     const tire = new THREE.Mesh(
@@ -316,10 +279,27 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     });
   }
 
-  // Load real Kenney GLB model asynchronously & upgrade materials to glossy clearcoat paint
-  loadCarGLB(glbUrl)
+  // Load the detailed Sketchfab Off Road 4x4 GLB, auto-fit to targetLength, tint per-racer paint,
+  // and extract all 4 real wheels into our Rapier-driven spinning & steering pivots!
+  loadCarGLB(DETAILED_4X4_GLB_URL)
     .then((glbScene) => {
-      // Upgrade GLB materials while preserving colormap.png (paint, black tires, dark metal underside)
+      // Compute natural bounds & scale cleanly to targetLength
+      glbScene.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(glbScene);
+      const rawSize = rawBox.getSize(new THREE.Vector3());
+      const rawCenter = rawBox.getCenter(new THREE.Vector3());
+      const scaleFactor = targetLength / Math.max(0.1, rawSize.z);
+
+      glbScene.scale.setScalar(scaleFactor);
+      glbScene.position.set(
+        -rawCenter.x * scaleFactor,
+        -rawBox.min.y * scaleFactor - 0.54,
+        -rawCenter.z * scaleFactor
+      );
+      glbScene.updateMatrixWorld(true);
+
+      // Upgrade materials: distinct glossy clearcoat paint on Exterior/Doors/Fenders,
+      // matte black rubber tires, metallic rims/cage/suspension, reflective glass!
       glbScene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -327,77 +307,110 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
           mesh.receiveShadow = true;
 
           const srcMat = mesh.material as THREE.MeshStandardMaterial;
-          if (srcMat && srcMat.isMeshStandardMaterial) {
-            const lowerName = mesh.name.toLowerCase();
-            const isWheelMesh = lowerName.includes('wheel');
-            const isUnderside = lowerName.includes('underside');
-            if (srcMat.map) {
-              srcMat.map.colorSpace = THREE.SRGBColorSpace;
-              srcMat.map.anisotropy = 8;
-              srcMat.map.needsUpdate = true;
-            }
-            if (isWheelMesh) {
-              mesh.material = new THREE.MeshStandardMaterial({
+          if (!srcMat || !srcMat.isMeshStandardMaterial) return;
+          const mName = (srcMat.name || '').toLowerCase();
+
+          if (srcMat.map) {
+            srcMat.map.colorSpace = THREE.SRGBColorSpace;
+            srcMat.map.anisotropy = 4;
+          }
+
+          if (mName.includes('exterior') || mName.includes('door_fender')) {
+            mesh.material = applyFresnelEffect(
+              new THREE.MeshPhysicalMaterial({
                 map: srcMat.map,
-                color: '#d4d4d8',
-                roughness: 0.88,
-                metalness: 0.12,
-                envMapIntensity: 0.45,
-              });
-            } else if (isUnderside) {
-              mesh.material = new THREE.MeshStandardMaterial({
-                color: '#27272a',
-                roughness: 0.52,
-                metalness: 0.78,
-                envMapIntensity: 0.8,
-              });
-            } else {
-              mesh.material = applyFresnelEffect(
-                new THREE.MeshPhysicalMaterial({
-                  map: srcMat.map,
-                  color: '#ffffff',
-                  roughness: 0.26,
-                  metalness: 0.18,
-                  clearcoat: 0.9,
-                  clearcoatRoughness: 0.12,
-                  envMapIntensity: 0.95,
-                }),
-                '#ffd9a0',
-                4.2,
-                0.18
-              );
-            }
+                normalMap: srcMat.normalMap,
+                roughnessMap: srcMat.roughnessMap,
+                metalnessMap: srcMat.metalnessMap,
+                color: paintTint,
+                roughness: 0.26,
+                metalness: 0.22,
+                clearcoat: 0.92,
+                clearcoatRoughness: 0.12,
+                envMapIntensity: 0.95,
+              }),
+              '#ffd9a0',
+              4.2,
+              0.16
+            );
+          } else if (mName.includes('tyre') || mName.includes('tire')) {
+            mesh.material = new THREE.MeshStandardMaterial({
+              map: srcMat.map,
+              normalMap: srcMat.normalMap,
+              color: '#222226',
+              roughness: 0.9,
+              metalness: 0.08,
+              envMapIntensity: 0.35,
+            });
+          } else if (mName.includes('rim') || mName.includes('suspension') || mName.includes('engine')) {
+            mesh.material = new THREE.MeshStandardMaterial({
+              map: srcMat.map,
+              normalMap: srcMat.normalMap,
+              color: '#d4d4d8',
+              roughness: 0.32,
+              metalness: 0.82,
+              envMapIntensity: 1.0,
+            });
+          } else if (mName.includes('glass')) {
+            mesh.material = new THREE.MeshPhysicalMaterial({
+              color: '#0a1422',
+              roughness: 0.06,
+              metalness: 0.15,
+              clearcoat: 1.0,
+              envMapIntensity: 1.3,
+              transparent: true,
+              opacity: 0.82,
+            });
+          } else {
+            srcMat.envMapIntensity = 0.65;
           }
         }
       });
 
-      // Extract the 4 GLB wheel meshes into our Rapier-driven spinning/steering WheelVisuals
+      // Extract the 4 real GLB wheels centered around their exact axle so they spin & steer cleanly!
       const wheelNodeMap: [string, number][] = [
-        ['wheel-front-left', 0],
-        ['wheel-front-right', 1],
-        ['wheel-back-left', 2],
-        ['wheel-back-right', 3],
+        ['L_Front_Wheel', 0],
+        ['R_Front_Wheel', 1],
+        ['L_Back_Wheel', 2],
+        ['R_Back_Wheel', 3],
       ];
+
+      bodyGroup.add(glbScene);
+      bodyGroup.updateMatrixWorld(true);
 
       for (const [nodeName, idx] of wheelNodeMap) {
         const wNode = glbScene.getObjectByName(nodeName);
         if (wNode) {
+          wNode.updateMatrixWorld(true);
+          const wBox = new THREE.Box3().setFromObject(wNode);
+          const wCenter = wBox.getCenter(new THREE.Vector3());
+
+          // Preserve world scale/rotation when moving wheel into spinGroup centered at (0,0,0)
+          const worldScale = new THREE.Vector3();
+          const worldQuat = new THREE.Quaternion();
+          wNode.getWorldScale(worldScale);
+          wNode.getWorldQuaternion(worldQuat);
+
           wNode.parent?.remove(wNode);
+          const wrapper = new THREE.Group();
           wNode.position.set(0, 0, 0);
-          wNode.rotation.set(0, 0, 0);
-          wNode.scale.setScalar(glbScale * 0.96);
+          wNode.quaternion.copy(worldQuat);
+          wNode.scale.copy(worldScale);
+          wrapper.add(wNode);
+          wrapper.updateMatrixWorld(true);
+
+          // Center the extracted wheel mesh accurately on the spin axle
+          const centeredBox = new THREE.Box3().setFromObject(wrapper);
+          const offset = centeredBox.getCenter(new THREE.Vector3());
+          wNode.position.sub(offset);
 
           const targetSpin = wheels[idx].spinGroup;
           const fb = targetSpin.getObjectByName('fallback-wheel');
           if (fb) targetSpin.remove(fb);
-          targetSpin.add(wNode);
+          targetSpin.add(wrapper);
+          void wCenter;
         }
       }
-
-      // Mount GLB body & underside onto bodyGroup aligned with Rapier chassis
-      glbScene.scale.setScalar(glbScale);
-      glbScene.position.set(0, glbOffsetY, 0);
-      bodyGroup.add(glbScene);
     })
     .catch(() => {
       // Fallback wheels remain visible if GLB fails
@@ -519,10 +532,9 @@ export class PlayerVehicle {
     this.controller.indexUpAxis = 1;
 
     const isTruck = this.spec.id === 'baja-titan';
-    const glbScale = isTruck ? 1.78 : this.spec.id === 'mirage-gt' ? 1.62 : 1.68;
-    const trackHalf = 0.55 * glbScale;
-    const frontZ = 0.857 * glbScale;
-    const rearZ = -0.657 * glbScale;
+    const trackHalf = isTruck ? 1.08 : 1.01;
+    const frontZ = isTruck ? 1.54 : 1.44;
+    const rearZ = isTruck ? -1.46 : -1.36;
     const attachY = 0.24;
 
     this.wheelOffsets = [
@@ -828,14 +840,13 @@ export class AIRacer {
     this.totalLaps = totalLaps;
 
     const spec = VEHICLE_SPECS[vehicleId];
-    this.meshBundle = buildCarMesh(spec, overrideGlbUrl ?? GLB_URLS[vehicleId]);
+    this.meshBundle = buildCarMesh(spec, overrideGlbUrl ?? color);
     scene.add(this.meshBundle.root);
 
     const isTruck = vehicleId === 'baja-titan';
-    const glbScale = isTruck ? 1.78 : vehicleId === 'mirage-gt' ? 1.62 : 1.68;
-    const trackHalf = 0.55 * glbScale;
-    const frontZ = 0.857 * glbScale;
-    const rearZ = -0.657 * glbScale;
+    const trackHalf = isTruck ? 1.08 : 1.01;
+    const frontZ = isTruck ? 1.54 : 1.44;
+    const rearZ = isTruck ? -1.46 : -1.36;
     const offsets = [
       new THREE.Vector3(trackHalf, -0.16, frontZ),
       new THREE.Vector3(-trackHalf, -0.16, frontZ),
