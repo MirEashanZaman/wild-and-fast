@@ -1,8 +1,87 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-export const DESERT_SUN_DIR = new THREE.Vector3(0.55, 0.34, -0.76).normalize();
+// Warm low golden-hour sun direction (~19° elevation)
+export const DESERT_SUN_DIR = new THREE.Vector3(0.62, 0.32, -0.71).normalize();
+
+export interface LoadedHDRI {
+  background: THREE.Texture;
+  envMap: THREE.Texture;
+  sunDirection: THREE.Vector3;
+  dispose: () => void;
+}
+
+/**
+ * Loads a genuine Poly Haven CC0 equirectangular .hdr sky, generates a PMREM IBL envMap,
+ * and estimates the real sun direction from the brightest upper-hemisphere HDR pixel.
+ */
+export async function loadPolyHavenHDRI(
+  renderer: THREE.WebGLRenderer,
+  url: string
+): Promise<LoadedHDRI> {
+  const loader = new RGBELoader();
+  loader.setDataType(THREE.FloatType);
+  const hdrTex = await loader.loadAsync(url);
+  hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+  hdrTex.colorSpace = THREE.LinearSRGBColorSpace;
+  hdrTex.needsUpdate = true;
+
+  // Estimate brightest upper-hemisphere pixel to align warm low directional sun with HDRI sun
+  const sunDirection = DESERT_SUN_DIR.clone();
+  const img = hdrTex.image as { width?: number; height?: number; data?: Float32Array };
+  if (img && img.width && img.height && img.data) {
+    const w = img.width;
+    const h = img.height;
+    const data = img.data;
+    let bestLum = -1;
+    let bestX = 0;
+    let bestY = 0;
+    // Scan upper hemisphere (y from 0..h/2 in equirectangular, stride 4 for speed)
+    const maxRow = Math.floor(h * 0.48);
+    for (let y = 2; y < maxRow; y += 2) {
+      for (let x = 0; x < w; x += 2) {
+        const idx = (y * w + x) * 4;
+        const lum = data[idx] * 0.2126 + data[idx + 1] * 0.7152 + data[idx + 2] * 0.0722;
+        if (lum > bestLum) {
+          bestLum = lum;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+    if (bestLum > 0) {
+      const u = bestX / w;
+      const v = bestY / h;
+      const phi = (0.5 - u) * Math.PI * 2;
+      const theta = v * Math.PI;
+      // Keep a warm low-sun elevation floor (at least 14° above horizon so shadows stay clean)
+      const sinTheta = Math.sin(theta);
+      const rawDir = new THREE.Vector3(
+        Math.cos(phi) * sinTheta,
+        Math.max(0.24, Math.cos(theta)),
+        Math.sin(phi) * sinTheta
+      ).normalize();
+      sunDirection.copy(rawDir);
+    }
+  }
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const pmremRT = pmrem.fromEquirectangular(hdrTex);
+  pmrem.dispose();
+
+  return {
+    background: hdrTex,
+    envMap: pmremRT.texture,
+    sunDirection,
+    dispose: () => {
+      hdrTex.dispose();
+      pmremRT.dispose();
+    },
+  };
+}
 
 /**
  * Generates a real HDRI Equirectangular Desert Sky + PMREM Environment Map
@@ -340,6 +419,176 @@ export function ensureAOChannel(geo: THREE.BufferGeometry) {
   if (!geo.attributes.uv1 && geo.attributes.uv) {
     geo.setAttribute('uv1', geo.attributes.uv);
   }
+}
+
+/**
+ * Realistic 3-Texture Anti-Tiling PBR Desert Terrain Material:
+ * Blends 3 Poly Haven CC0 PBR texture sets (Aerial Sand, Coast Sand 01, Cracked Red Ground)
+ * — color, OpenGL normal, and roughness — using world-space macro noise, dual-scale rotated UVs,
+ * and terrain slope/height weights so repetition disappears across the entire desert.
+ */
+export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial {
+  const loader = new THREE.TextureLoader();
+
+  const loadTex = (path: string, isColor: boolean) => {
+    const t = loader.load(path);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    return t;
+  };
+
+  // Texture Set A: Wind-rippled desert sand (dune crests & open flats)
+  const sandADiff = loadTex('/assets/textures/aerial_sand_diff_1k.jpg', true);
+  const sandANor = loadTex('/assets/textures/aerial_sand_nor_1k.jpg', false);
+  const sandARough = loadTex('/assets/textures/aerial_sand_rough_1k.jpg', false);
+
+  // Texture Set B: Fine granular coastal/desert sand (macro anti-tiling patch blend)
+  const sandBDiff = loadTex('/assets/textures/coast_sand_01_diff_1k.jpg', true);
+  const sandBNor = loadTex('/assets/textures/coast_sand_01_nor_1k.jpg', false);
+  const sandBRough = loadTex('/assets/textures/coast_sand_01_rough_1k.jpg', false);
+
+  // Texture Set C: Cracked red desert earth (slopes, canyon floor & dry troughs)
+  const redDiff = loadTex('/assets/textures/cracked_red_ground_diff_1k.jpg', true);
+  const redNor = loadTex('/assets/textures/cracked_red_ground_nor_1k.jpg', false);
+  const redRough = loadTex('/assets/textures/cracked_red_ground_rough_1k.jpg', false);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: sandADiff,
+    normalMap: sandANor,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: sandARough,
+    roughness: 1.0,
+    metalness: 0.0,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSandADiff = { value: sandADiff };
+    shader.uniforms.uSandANor = { value: sandANor };
+    shader.uniforms.uSandARough = { value: sandARough };
+    shader.uniforms.uSandBDiff = { value: sandBDiff };
+    shader.uniforms.uSandBNor = { value: sandBNor };
+    shader.uniforms.uSandBRough = { value: sandBRough };
+    shader.uniforms.uRedDiff = { value: redDiff };
+    shader.uniforms.uRedNor = { value: redNor };
+    shader.uniforms.uRedRough = { value: redRough };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTerrainWorldPos;
+        varying vec3 vTerrainWorldNormal;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uSandADiff;
+        uniform sampler2D uSandANor;
+        uniform sampler2D uSandARough;
+        uniform sampler2D uSandBDiff;
+        uniform sampler2D uSandBNor;
+        uniform sampler2D uSandBRough;
+        uniform sampler2D uRedDiff;
+        uniform sampler2D uRedNor;
+        uniform sampler2D uRedRough;
+        varying vec3 vTerrainWorldPos;
+        varying vec3 vTerrainWorldNormal;
+
+        float terrainHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float terrainNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(terrainHash(i + vec2(0.0, 0.0)), terrainHash(i + vec2(1.0, 0.0)), u.x),
+            mix(terrainHash(i + vec2(0.0, 1.0)), terrainHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float terrainFbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 3; i++) {
+            v += a * terrainNoise(p);
+            p *= 2.03;
+            a *= 0.5;
+          }
+          return v;
+        }
+        vec2 rotateUV(vec2 uv, float ang) {
+          float c = cos(ang);
+          float s = sin(ang);
+          return mat2(c, -s, s, c) * uv;
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `
+        // Dual-scale rotated world UVs hide tiling repetition completely
+        vec2 wp = vTerrainWorldPos.xz;
+        vec2 uvFineA = wp * 0.065;
+        vec2 uvCoarseA = rotateUV(wp * 0.019, 0.64);
+        vec2 uvB = rotateUV(wp * 0.052, -0.42);
+        vec2 uvC = wp * 0.048;
+
+        float macroPatch = terrainFbm(wp * 0.011);
+        float microPatch = terrainFbm(wp * 0.035 + 13.7);
+        float slope = clamp(1.0 - vTerrainWorldNormal.y, 0.0, 1.0);
+
+        // Weights: 3-texture blend (wind-rippled sand + fine sand + cracked red earth on slopes/troughs)
+        float wRed = smoothstep(0.05, 0.24, slope + (1.0 - smoothstep(0.0, 5.5, vTerrainWorldPos.y)) * 0.08 + (macroPatch - 0.5) * 0.14);
+        float wSandB = smoothstep(0.32, 0.72, macroPatch) * (1.0 - wRed);
+        float wSandA = max(0.0, 1.0 - wRed - wSandB);
+
+        vec3 colA = mix(texture2D(uSandADiff, uvFineA).rgb, texture2D(uSandADiff, uvCoarseA).rgb, 0.42);
+        vec3 colB = texture2D(uSandBDiff, uvB).rgb * vec3(1.05, 0.96, 0.85);
+        vec3 colC = texture2D(uRedDiff, uvC).rgb * vec3(1.08, 0.94, 0.84);
+
+        vec3 blendedAlbedo = colA * wSandA + colB * wSandB + colC * wRed;
+        // Subtle macro desert dune tint variation so vast dunes look natural from afar
+        blendedAlbedo *= (0.88 + 0.22 * microPatch);
+        diffuseColor.rgb *= blendedAlbedo;
+        `
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `
+        float roughnessFactor = roughness;
+        float rA = mix(texture2D(uSandARough, uvFineA).g, texture2D(uSandARough, uvCoarseA).g, 0.42);
+        float rB = texture2D(uSandBRough, uvB).g;
+        float rC = texture2D(uRedRough, uvC).g;
+        roughnessFactor *= clamp(rA * wSandA + rB * wSandB + rC * wRed, 0.55, 0.98);
+        `
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 nA = mix(texture2D(uSandANor, uvFineA).xyz, texture2D(uSandANor, uvCoarseA).xyz, 0.42);
+          vec3 nB = texture2D(uSandBNor, uvB).xyz;
+          vec3 nC = texture2D(uRedNor, uvC).xyz;
+          vec3 mapN = (nA * wSandA + nB * wSandB + nC * wRed) * 2.0 - 1.0;
+          mapN.xy *= normalScale;
+          normal = normalize( tbn * mapN );
+        #endif
+        `
+      );
+  };
+
+  mat.needsUpdate = true;
+  return mat;
 }
 
 /**
