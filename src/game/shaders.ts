@@ -435,8 +435,122 @@ export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial
 }
 
 /**
- * Velocity-Driven Radial Motion Blur ShaderPass:
- * Streaks peripheral scenery smoothly at high speed / nitro while keeping the center car razor-sharp.
+ * Procedural Flickering Exhaust Nitro Flame ShaderMaterial:
+ * - Small intense blue-white core at the exhaust exit transitioning to vivid orange tips
+ * - High-frequency scrolling combustion turbulence + additive blending (no hard cone edges)
+ * - Driven by uIntensity (supports short ignition burst >1.0 and smooth fade-out to 0)
+ */
+export function createNitroFlameMaterial(isCore: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 0 },
+      uIsCore: { value: isCore ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uIsCore;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        // uv.y = 0 at exhaust pipe nozzle, 1 at flame tip
+        float along = uv.y;
+        vec3 pos = position;
+
+        // Subtle high-frequency combustion whip/flutter increasing toward tip
+        float flutterAmp = (0.025 + 0.035 * (1.0 - uIsCore)) * along * along * min(1.3, uIntensity);
+        pos.x += sin(uTime * 54.0 - along * 11.0) * flutterAmp;
+        pos.y += cos(uTime * 47.0 - along * 9.5 + 1.3) * flutterAmp;
+
+        // Slight radial pinch & flicker pulse
+        float pulse = 1.0 + sin(uTime * 68.0 - along * 14.0) * 0.09 * along;
+        pos.xy *= pulse;
+
+        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uIsCore;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+
+      float flameHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float flameNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(flameHash(i), flameHash(i + vec2(1.0, 0.0)), u.x),
+          mix(flameHash(i + vec2(0.0, 1.0)), flameHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        if (uIntensity <= 0.004) discard;
+        float along = vUv.y;
+
+        // Fast turbulent combustion flow moving from pipe exit toward tip
+        float n1 = flameNoise(vec2(vUv.x * 5.0, along * 5.5 - uTime * 28.0));
+        float n2 = flameNoise(vec2(vUv.x * 11.0 + 3.1, along * 10.0 - uTime * 46.0));
+        float turb = n1 * 0.65 + n2 * 0.35;
+
+        // Soft cylindrical edge falloff so flame looks volumetric, never like a hard mesh
+        float facing = abs(dot(normalize(vNormal), normalize(vViewDir)));
+        float edgeSoft = pow(clamp(facing, 0.0, 1.0), 0.72);
+
+        // Soft entry at pipe exit and flickering jagged dissipation at flame tip
+        float entryMask = smoothstep(0.0, 0.08, along);
+        float tipCutoff = 1.0 - smoothstep(0.45, 1.0, along + (turb - 0.5) * 0.38);
+
+        // Color ramp: small blue-white hot core -> warm amber -> vivid orange tips
+        vec3 coreWhiteBlue = vec3(0.82, 0.94, 1.0) * 2.6;
+        vec3 midCyanBlue   = vec3(0.32, 0.74, 1.0) * 2.1;
+        vec3 warmAmber     = vec3(1.0, 0.62, 0.16) * 2.0;
+        vec3 orangeTip     = vec3(1.0, 0.28, 0.04) * 1.7;
+
+        vec3 col;
+        if (uIsCore > 0.5) {
+          // Small intense blue-white inner core with Mach-diamond flicker
+          float mach = 0.85 + 0.25 * sin(along * 22.0 - uTime * 38.0);
+          col = mix(coreWhiteBlue, midCyanBlue, smoothstep(0.15, 0.75, along)) * mach;
+          col = mix(col, warmAmber, smoothstep(0.68, 1.0, along));
+        } else {
+          // Outer plume: brief blue-white collar -> amber -> flickering orange tips
+          col = mix(midCyanBlue, warmAmber, smoothstep(0.06, 0.38, along));
+          col = mix(col, orangeTip, smoothstep(0.34, 0.85, along));
+        }
+
+        float flicker = 0.82 + 0.32 * turb;
+        float alpha = entryMask * tipCutoff * edgeSoft * flicker * clamp(uIntensity, 0.0, 1.35);
+        alpha *= (uIsCore > 0.5 ? 0.92 : 0.78);
+        if (alpha <= 0.004) discard;
+
+        gl_FragColor = vec4(col * (0.75 + 0.45 * uIntensity), alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Edge-Only Velocity-Driven Radial Motion Blur ShaderPass:
+ * Keeps the player car and central road razor-sharp while streaking only the outer screen edges.
  */
 export function createMotionBlurPass(): ShaderPass {
   return new ShaderPass({
@@ -465,15 +579,19 @@ export function createMotionBlurPass(): ShaderPass {
         }
         vec2 dir = vUv - uCenter;
         float dist = length(dir);
-        // Protect center focal area (the player car) while streaking outer edges
-        float mask = smoothstep(0.16, 0.72, dist);
-        vec2 stepVec = dir * uStrength * mask * 0.045;
+        // Edge-only radial mask: center 60% stays crisp, outer periphery streaks cleanly
+        float mask = smoothstep(0.30, 0.76, dist);
+        if (mask <= 0.001) {
+          gl_FragColor = texture2D(tDiffuse, vUv);
+          return;
+        }
+        vec2 stepVec = dir * uStrength * mask * 0.052;
 
         vec4 acc = vec4(0.0);
         const int SAMPLES = 8;
         for (int i = 0; i < SAMPLES; i++) {
           float t = float(i) / float(SAMPLES - 1);
-          acc += texture2D(tDiffuse, vUv - stepVec * t);
+          acc += texture2D(tDiffuse, clamp(vUv - stepVec * t, 0.001, 0.999));
         }
         gl_FragColor = acc / float(SAMPLES);
       }
@@ -493,6 +611,8 @@ export function createColorGradePass(): ShaderPass {
       tDiffuse: { value: null },
       uTime: { value: 0.0 },
       uHeatStrength: { value: 0.75 },
+      uNitroHeat: { value: 0.0 },
+      uNitroUv: { value: new THREE.Vector2(0.5, 0.36) },
       uExposure: { value: 1.02 },
       uContrast: { value: 1.02 },
       uSaturation: { value: 1.1 },
@@ -509,6 +629,8 @@ export function createColorGradePass(): ShaderPass {
       uniform sampler2D tDiffuse;
       uniform float uTime;
       uniform float uHeatStrength;
+      uniform float uNitroHeat;
+      uniform vec2 uNitroUv;
       uniform float uExposure;
       uniform float uContrast;
       uniform float uSaturation;
@@ -528,6 +650,17 @@ export function createColorGradePass(): ShaderPass {
           float shimmer = (wave1 * 0.6 + wave2 * 0.4) * horizonBand * centerProtect * uHeatStrength;
           sampleUv.x += shimmer * 0.0014;
           sampleUv.y += shimmer * 0.0008;
+        }
+
+        // Localized exhaust heat-refraction distortion during nitro boost
+        if (uNitroHeat > 0.005) {
+          vec2 delta = (vUv - uNitroUv) * vec2(1.0, 1.35);
+          float pocket = exp(-dot(delta, delta) * 65.0);
+          float hw1 = sin(vUv.y * 180.0 - uTime * 42.0 + vUv.x * 55.0);
+          float hw2 = cos(vUv.x * 140.0 + uTime * 36.0 - vUv.y * 75.0);
+          float distort = (hw1 * 0.6 + hw2 * 0.4) * pocket * uNitroHeat;
+          sampleUv.x += distort * 0.0042;
+          sampleUv.y += distort * 0.0028;
         }
 
         vec4 tex = texture2D(tDiffuse, clamp(sampleUv, 0.001, 0.999));
