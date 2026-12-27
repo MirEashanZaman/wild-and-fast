@@ -129,12 +129,18 @@ export class DesertRacingEngine {
   private lapStartMs = 0;
   private lap = 1;
   private nextCheckpoint = 1;
+  private checkpointsPassed = 0;
   private lapTimesMs: number[] = [];
   private bestLapMs: number | null = null;
   private newRecord = false;
   private driftScore = 0;
   private totalDriftScore = 0;
   private boostPadCooldown = 0;
+  private onShoulder = false;
+  private offTrack = false;
+  private offTrackTimer = 0;
+  private lastValidTrackPos = new THREE.Vector3();
+  private lastValidTrackTan = new THREE.Vector3(0, 0, -1);
   private eventCounter = 0;
   private eventTimer = 0;
   private lastEvent: TelemetrySnapshot['lastEvent'] = null;
@@ -323,11 +329,17 @@ export class DesertRacingEngine {
     this.lapStartMs = 0;
     this.lap = 1;
     this.nextCheckpoint = 1;
+    this.checkpointsPassed = 0;
     this.lapTimesMs = [];
     this.bestLapMs = null;
     this.newRecord = false;
     this.driftScore = 0;
     this.totalDriftScore = 0;
+    this.onShoulder = false;
+    this.offTrack = false;
+    this.offTrackTimer = 0;
+    this.lastValidTrackPos.copy(this.track.startPosition);
+    this.lastValidTrackTan.copy(this.track.startTangent);
     this.lastEvent = null;
     this.track.setActiveCheckpoint(1);
 
@@ -600,11 +612,22 @@ export class DesertRacingEngine {
     const allowDrive = this.phase === 'racing';
     const input = this.readInput();
 
+    // Compute sandy shoulder drag (allowed shoulder slows the car; deep sand slows more)
+    const prePos = this.player.getPosition();
+    const preClosest = this.track.getClosestTrackT(prePos);
+    const roadHalf = this.track.roadWidth * 0.5;
+    const sandDrag =
+      allowDrive && preClosest.distance > roadHalf
+        ? preClosest.distance > roadHalf + 8
+          ? 1.55
+          : 0.72
+        : 0;
+
     // Fixed-timestep Rapier physics loop
     this.accumulator += dt;
     let steps = 0;
     while (this.accumulator >= fixedStep && steps < 4) {
-      this.player.stepPhysics(input, fixedStep, allowDrive);
+      this.player.stepPhysics(input, fixedStep, allowDrive, sandDrag);
       this.world.step();
       this.accumulator -= fixedStep;
       steps++;
@@ -671,39 +694,72 @@ export class DesertRacingEngine {
         speedRumble + boostRumble
       );
 
-      // Checkpoint check
-      const targetCp = this.track.checkpoints[this.nextCheckpoint];
-      if (targetCp && playerPos.distanceTo(targetCp.position) < 16.5) {
-        if (this.nextCheckpoint === 0) {
-          // Completed a lap!
-          const lapDuration = this.raceTimeMs - this.lapStartMs;
-          this.lapTimesMs.push(lapDuration);
-          if (this.bestLapMs === null || lapDuration < this.bestLapMs) {
-            this.bestLapMs = lapDuration;
-          }
-          this.lapStartMs = this.raceTimeMs;
+      // Track limits: record last safe on-track position; sandy shoulder slows; >18m off shoulder triggers 3s reset
+      const shoulderLimit = this.track.roadWidth * 0.5 + 8;
+      const offTrackLimit = this.track.roadWidth * 0.5 + 18;
+      this.onShoulder = closest.distance > this.track.roadWidth * 0.5 && closest.distance <= offTrackLimit;
 
-          if (this.lap >= this.config.totalLaps) {
-            this.phase = 'finished';
-            this.audio.playLapFanfare(true);
-            this.newRecord = saveBestTime({
-              vehicleId: this.config.vehicleId,
-              mode: this.config.mode,
-              totalLaps: this.config.totalLaps,
-              totalTimeMs: this.raceTimeMs,
-              bestLapMs: this.bestLapMs ?? lapDuration,
-              dateIso: new Date().toISOString(),
-            });
-            this.emitTelemetry();
-          } else {
-            this.lap++;
-            this.nextCheckpoint = 1;
-            this.track.setActiveCheckpoint(1);
-            this.audio.playLapFanfare(false);
-            this.pushEvent('lap', `LAP ${this.lap} / ${this.config.totalLaps}`);
+      if (closest.distance <= this.track.roadWidth * 0.5 + 4) {
+        this.lastValidTrackPos.copy(closest.point);
+        this.lastValidTrackTan.copy(closest.tangent);
+      }
+
+      if (closest.distance > offTrackLimit) {
+        if (!this.offTrack) {
+          this.offTrack = true;
+          this.offTrackTimer = 3.0;
+        } else {
+          this.offTrackTimer -= dt;
+          if (this.offTrackTimer <= 0) {
+            this.player.resetTo(this.lastValidTrackPos, this.lastValidTrackTan);
+            this.offTrack = false;
+            this.offTrackTimer = 0;
+            this.pushEvent('checkpoint', 'RETURNED TO TRACK');
+          }
+        }
+      } else {
+        this.offTrack = false;
+        this.offTrackTimer = 0;
+      }
+      void shoulderLimit;
+
+      // Strict sequential checkpoint check (skipping checkpoints never counts toward a lap)
+      const targetCp = this.track.checkpoints[this.nextCheckpoint];
+      if (targetCp && playerPos.distanceTo(targetCp.position) < 14.5) {
+        if (this.nextCheckpoint === 0) {
+          // Only count a completed lap if ALL checkpoints 1..N-1 were passed in order!
+          if (this.checkpointsPassed >= this.track.checkpoints.length - 1) {
+            const lapDuration = this.raceTimeMs - this.lapStartMs;
+            this.lapTimesMs.push(lapDuration);
+            if (this.bestLapMs === null || lapDuration < this.bestLapMs) {
+              this.bestLapMs = lapDuration;
+            }
+            this.lapStartMs = this.raceTimeMs;
+
+            if (this.lap >= this.config.totalLaps) {
+              this.phase = 'finished';
+              this.audio.playLapFanfare(true);
+              this.newRecord = saveBestTime({
+                vehicleId: this.config.vehicleId,
+                mode: this.config.mode,
+                totalLaps: this.config.totalLaps,
+                totalTimeMs: this.raceTimeMs,
+                bestLapMs: this.bestLapMs ?? lapDuration,
+                dateIso: new Date().toISOString(),
+              });
+              this.emitTelemetry();
+            } else {
+              this.lap++;
+              this.nextCheckpoint = 1;
+              this.checkpointsPassed = 0;
+              this.track.setActiveCheckpoint(1);
+              this.audio.playLapFanfare(false);
+              this.pushEvent('lap', `LAP ${this.lap} / ${this.config.totalLaps}`);
+            }
           }
         } else {
           this.audio.playCheckpoint();
+          this.checkpointsPassed++;
           this.nextCheckpoint = (this.nextCheckpoint + 1) % this.track.checkpoints.length;
           this.track.setActiveCheckpoint(this.nextCheckpoint);
         }
@@ -931,6 +987,9 @@ export class DesertRacingEngine {
       position,
       totalRacers: racers.length,
       wrongWay,
+      onShoulder: this.onShoulder,
+      offTrack: this.offTrack,
+      offTrackSeconds: Math.max(0, Math.ceil(this.offTrackTimer)),
       cameraMode: this.cameraMode,
       quality: this.quality,
       motionBlurEnabled: this.motionBlurEnabled,
