@@ -121,6 +121,7 @@ export class DesertRacingEngine {
   private menuOrbitAngle = 0.7;
   private cameraShake = 0;
   private wasAirborne = false;
+  private wasPlayerBoosting = false;
 
   // Race state
   private countdownTimer = 3.2;
@@ -340,6 +341,7 @@ export class DesertRacingEngine {
     this.offTrack = false;
     this.offTrackTimer = 0;
     this.stuckTimer = 0;
+    this.wasPlayerBoosting = false;
     this.lastValidTrackPos.copy(this.track.startPosition);
     this.lastValidTrackTan.copy(this.track.startTangent);
     this.lastEvent = null;
@@ -361,14 +363,14 @@ export class DesertRacingEngine {
   public returnToMenu() {
     this.phase = 'menu';
     this.spawnRacers(this.config);
-    this.audio.update(0, 0, false, false, false);
+    this.audio.update(0, 0, false, 0, false);
     this.emitTelemetry();
   }
 
   public togglePause() {
     if (this.phase === 'racing') {
       this.phase = 'paused';
-      this.audio.update(0, 0, false, false, false);
+      this.audio.update(0, 0, false, 0, false);
       this.emitTelemetry();
     } else if (this.phase === 'paused') {
       this.phase = 'racing';
@@ -717,11 +719,17 @@ export class DesertRacingEngine {
       const offroadFactor = closest.distance > this.track.roadWidth * 0.52 ? 1.0 : 0.3;
       const speedRumble =
         THREE.MathUtils.clamp((this.player.speedKmh - 85) / 130, 0, 1) * 0.14 * offroadFactor;
-      const boostRumble = this.player.isBoosting ? 0.18 : 0;
+      const boostRumble = this.player.nitroVisual * 0.10 + this.player.nitroBurst * 0.14;
       this.cameraShake = Math.max(
         Math.max(0, this.cameraShake - dt * 2.8),
         speedRumble + boostRumble
       );
+
+      // Play nitro ignition whoosh once when nitro engages
+      if (this.player.isBoosting && !this.wasPlayerBoosting) {
+        this.audio.playNitroIgnition();
+      }
+      this.wasPlayerBoosting = this.player.isBoosting;
 
       // Track limits driven by TRACK_LIMITS_CONFIG:
       // - Up to offTrackRadius (road edge + ~1.5 car widths, wider on sharp corners): slight slowdown only, no warning/reset
@@ -797,17 +805,18 @@ export class DesertRacingEngine {
 
     // AI Racers are stepped inside the Rapier physics loop above!
 
-    // Emit soft speed- and drift-dependent billowing desert dust & nitro sparks
+    // Emit soft speed-, drift-, and nitro-dependent billowing desert dust & exhaust embers
     this.dustTimer += dt;
     const speedNorm = THREE.MathUtils.clamp((this.player.speedKmh - 12) / 150, 0, 1);
     const driftNorm = this.player.isDrifting
       ? THREE.MathUtils.clamp(Math.abs(this.player.lateralSpeedMs) / 10, 0.45, 1)
       : 0;
-    const emitInterval = THREE.MathUtils.lerp(0.055, 0.018, Math.max(speedNorm, driftNorm));
+    const nitroNorm = Math.min(1, this.player.nitroVisual);
+    const emitInterval = THREE.MathUtils.lerp(0.055, 0.016, Math.max(speedNorm, driftNorm, nitroNorm));
 
     if (this.dustTimer >= emitInterval) {
       this.dustTimer = 0;
-      if (speedNorm > 0.02 && this.player.groundedWheels >= 2) {
+      if ((speedNorm > 0.02 || nitroNorm > 0.15) && this.player.groundedWheels >= 2) {
         const fwd = this.player.getForwardVector();
         const backDir = fwd.clone().negate();
 
@@ -816,13 +825,18 @@ export class DesertRacingEngine {
         for (const wi of wheelIndices) {
           const contact = this.player.getWheelContactWorld(wi);
           if (contact.grounded) {
-            const wDrift = wi >= 2 ? driftNorm : driftNorm * 0.55;
-            this.particles.emitDust(contact.pos, speedNorm, wDrift, backDir);
+            const wDrift = wi >= 2 ? Math.max(driftNorm, nitroNorm * 0.55) : driftNorm * 0.55;
+            this.particles.emitDust(contact.pos, Math.min(1, speedNorm + nitroNorm * 0.35), wDrift, backDir);
+            // Extra billowing dust kick-up from rear wheels under nitro thrust
+            if (wi >= 2 && nitroNorm > 0.15) {
+              this.particles.emitDust(contact.pos, Math.min(1, speedNorm + 0.45), Math.max(0.45, driftNorm), backDir);
+            }
           }
         }
-        if (this.player.isBoosting) {
-          const exhaust = playerPos.clone().addScaledVector(fwd, -2.35);
-          this.particles.emitNitro(exhaust, backDir);
+        if (nitroNorm > 0.12) {
+          for (const exhaustPos of this.player.getExhaustWorldPositions()) {
+            this.particles.emitNitro(exhaustPos, backDir);
+          }
         }
       }
       // Soft trailing dust behind moving AI rivals
@@ -854,11 +868,11 @@ export class DesertRacingEngine {
       }
     }
 
-    // Drive light radial velocity Motion Blur from player speed & nitro boost (when enabled)
+    // Drive edge-only radial Motion Blur from speed & nitro (strictly respects MB OFF setting!)
     const targetBlur =
       this.phase === 'racing' && this.motionBlurPass.enabled
-        ? THREE.MathUtils.clamp((this.player.speedKmh - 85) / 145, 0, 1) * 0.42 +
-          (this.player.isBoosting ? 0.26 : 0)
+        ? THREE.MathUtils.clamp((this.player.speedKmh - 85) / 145, 0, 1) * 0.36 +
+          Math.min(1, this.player.nitroVisual) * 0.34
         : 0;
     this.motionBlurPass.uniforms.uStrength.value = THREE.MathUtils.lerp(
       this.motionBlurPass.uniforms.uStrength.value,
@@ -872,17 +886,34 @@ export class DesertRacingEngine {
     this.sunLight.target.position.copy(sunFocus);
     this.sunLight.target.updateMatrixWorld();
 
-    // Update audio engine
+    // Update audio engine (smooth nitro whoosh tied to nitroVisual envelope)
     this.audio.update(
       this.player.rpm,
       this.player.speedKmh,
       this.player.isDrifting,
-      this.player.isBoosting,
+      this.player.nitroVisual,
       this.phase === 'racing' || this.phase === 'countdown'
     );
 
     // Update Camera
     this.updateCamera(dt, playerPos);
+
+    // Project rear exhaust position to screen UV for localized nitro exhaust heat distortion
+    if (this.colorGradePass && this.colorGradePass.enabled) {
+      const nitroHeat = this.phase === 'racing' && this.cameraMode !== 'hood'
+        ? Math.min(1, this.player.nitroVisual) * (this.quality === 'high' ? 1.0 : 0.72)
+        : 0;
+      this.colorGradePass.uniforms.uNitroHeat.value = nitroHeat;
+      if (nitroHeat > 0.005) {
+        const exhaustWorld = playerPos.clone().addScaledVector(this.player.getForwardVector(), -2.7);
+        exhaustWorld.y += 0.38;
+        exhaustWorld.project(this.camera);
+        this.colorGradePass.uniforms.uNitroUv.value.set(
+          exhaustWorld.x * 0.5 + 0.5,
+          exhaustWorld.y * 0.5 + 0.5
+        );
+      }
+    }
 
     // Throttled HUD telemetry (25Hz while racing, 2Hz on menu so UI buttons never drop clicks)
     this.telemetryTimer += dt;
@@ -943,9 +974,10 @@ export class DesertRacingEngine {
     }
     this.camera.lookAt(this.camTarget);
 
-    // Dynamic FOV rush with speed & nitro boost
-    const speedFov = 62 + (this.player.speedKmh / 210) * 14 + (this.player.isBoosting ? 8 : 0);
-    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, speedFov, Math.min(1, dt * 6));
+    // Smooth dynamic FOV rush with speed + nitro visual envelope & ignition burst punch
+    const nitroFov = Math.min(1.2, this.player.nitroVisual) * 10.0 + this.player.nitroBurst * 2.5;
+    const speedFov = 62 + (this.player.speedKmh / 210) * 13 + nitroFov;
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, speedFov, Math.min(1, dt * 5.5));
     this.camera.updateProjectionMatrix();
   }
 
