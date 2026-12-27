@@ -14,7 +14,13 @@ import {
   loadPolyHavenHDRI,
 } from './shaders';
 import { buildDesertTrack, type DesertTrack } from './track';
-import { AIRacer, getDistinctAILiveryColors, PlayerVehicle, type VehicleInput } from './vehicle';
+import {
+  AIRacer,
+  getDistinctAILiveryColors,
+  PlayerVehicle,
+  STEERING_CONFIG,
+  type VehicleInput,
+} from './vehicle';
 import { DesertParticleSystem } from './particles';
 import { DesertTireTracks } from './tireTracks';
 import { DesertAudioEngine } from './audio';
@@ -117,6 +123,7 @@ export class DesertRacingEngine {
   private cameraMode: CameraMode = 'chase';
   private camPos = new THREE.Vector3();
   private camTarget = new THREE.Vector3();
+  private camForward = new THREE.Vector3(0, 0, -1);
   private menuOrbitAngle = 0.7;
   private cameraShake = 0;
   private wasAirborne = false;
@@ -348,6 +355,7 @@ export class DesertRacingEngine {
     // Snap chase camera cleanly behind car
     const pos = this.player.getPosition();
     const fwd = this.player.getForwardVector();
+    this.camForward.copy(fwd).setY(0).normalize();
     this.camPos.copy(pos).addScaledVector(fwd, -10).add(new THREE.Vector3(0, 4.5, 0));
     this.camTarget.copy(pos).addScaledVector(fwd, 5);
 
@@ -639,8 +647,13 @@ export class DesertRacingEngine {
     let steps = 0;
     while (this.accumulator >= fixedStep && steps < 4) {
       this.player.stepPhysics(input, fixedStep, allowDrive, sandDrag);
+      const pPos = this.player.getPosition();
+      const racerPositions = [
+        { id: 'player', x: pPos.x, z: pPos.z },
+        ...this.aiRacers.map((a) => ({ id: a.id, x: a.position.x, z: a.position.z })),
+      ];
       for (const ai of this.aiRacers) {
-        ai.stepPhysics(fixedStep, allowAIDrive, preProgress, this.raceTimeMs);
+        ai.stepPhysics(fixedStep, allowAIDrive, preProgress, this.raceTimeMs, racerPositions);
       }
       this.world.step(fixedStep, 1);
       this.accumulator -= fixedStep;
@@ -948,17 +961,30 @@ export class DesertRacingEngine {
     } else {
       const dist = this.cameraMode === 'far' ? 11.2 : 8.2;
       const height = this.cameraMode === 'far' ? 4.8 : 3.35;
+
+      // Frame-rate independent smooth heading & position follow driven by STEERING_CONFIG
+      const flatFwd = fwd.clone().setY(0);
+      if (flatFwd.lengthSq() > 0.0001) flatFwd.normalize();
+      else flatFwd.set(0, 0, 1);
+      const headingAlpha = 1 - Math.exp(-STEERING_CONFIG.cameraHeadingSmoothRate * dt);
+      this.camForward.lerp(flatFwd, headingAlpha).normalize();
+
       desiredPos = playerPos
         .clone()
-        .addScaledVector(fwd, -dist)
+        .addScaledVector(this.camForward, -dist)
         .add(new THREE.Vector3(0, height, 0));
       // Prevent camera dipping under desert dunes
       const groundAtCam = this.track.sampleGroundHeight(desiredPos.x, desiredPos.z);
       desiredPos.y = Math.max(desiredPos.y, groundAtCam + 1.4);
 
-      desiredTarget = playerPos.clone().addScaledVector(fwd, 5.5).add(new THREE.Vector3(0, 1.15, 0));
-      this.camPos.lerp(desiredPos, Math.min(1, dt * 8.5));
-      this.camTarget.lerp(desiredTarget, Math.min(1, dt * 12));
+      desiredTarget = playerPos
+        .clone()
+        .addScaledVector(this.camForward, 5.5)
+        .add(new THREE.Vector3(0, 1.15, 0));
+      const posAlpha = 1 - Math.exp(-STEERING_CONFIG.cameraPosSmoothRate * dt);
+      const targetAlpha = 1 - Math.exp(-STEERING_CONFIG.cameraTargetSmoothRate * dt);
+      this.camPos.lerp(desiredPos, posAlpha);
+      this.camTarget.lerp(desiredTarget, targetAlpha);
     }
 
     this.camera.position.copy(this.camPos);
@@ -970,10 +996,11 @@ export class DesertRacingEngine {
     }
     this.camera.lookAt(this.camTarget);
 
-    // Smooth dynamic FOV rush with speed + nitro visual envelope & ignition burst punch
+    // Smooth frame-rate independent dynamic FOV rush with speed + nitro visual envelope & ignition burst punch
     const nitroFov = Math.min(1.2, this.player.nitroVisual) * 10.0 + this.player.nitroBurst * 2.5;
     const speedFov = 62 + (this.player.speedKmh / 210) * 13 + nitroFov;
-    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, speedFov, Math.min(1, dt * 5.5));
+    const fovAlpha = 1 - Math.exp(-5.5 * dt);
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, speedFov, fovAlpha);
     this.camera.updateProjectionMatrix();
   }
 
