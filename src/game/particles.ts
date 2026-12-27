@@ -128,16 +128,21 @@ export class DesertParticleSystem {
 
         void main() {
           if (vAlpha <= 0.004) discard;
-          vec2 uv = gl_PointCoord - 0.5;
+          vec2 centered = gl_PointCoord - 0.5;
+          float radialDist = length(centered);
+          // Smooth circular edge mask guarantees zero square corners at any rotation angle
+          float circleMask = 1.0 - smoothstep(0.28, 0.5, radialDist);
+          if (circleMask <= 0.004) discard;
+
           float c = cos(vRotation);
           float s = sin(vRotation);
-          vec2 rotUv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c) + 0.5;
-          vec4 tex = texture2D(uMap, rotUv);
-          float alpha = tex.a * vAlpha;
+          vec2 rotUv = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) + 0.5;
+          vec4 tex = texture2D(uMap, clamp(rotUv, 0.0, 1.0));
+          float alpha = tex.a * circleMask * vAlpha;
           if (alpha <= 0.004) discard;
 
-          // Subtle top-lit sunlight gradient across each dust puff for volumetric depth
-          float sunShade = mix(0.84, 1.12, 1.0 - gl_PointCoord.y);
+          // Subtle top-lit warm sunlight gradient across each billowing dust cloud
+          float sunShade = mix(0.82, 1.15, 1.0 - gl_PointCoord.y);
           gl_FragColor = vec4(vColor * tex.rgb * sunShade, alpha);
         }
       `,
@@ -161,9 +166,10 @@ export class DesertParticleSystem {
     const moteMat = new THREE.PointsMaterial({
       map: moteTex,
       color: '#ffe8bf',
-      size: 0.42,
+      size: 0.38,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.42,
+      alphaTest: 0.01,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
