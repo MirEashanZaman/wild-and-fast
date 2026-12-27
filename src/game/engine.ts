@@ -134,6 +134,7 @@ export class DesertRacingEngine {
   private accumulator = 0;
   private telemetryTimer = 0;
   private dustTimer = 0;
+  private fpsSmoothed = 60;
   private disposed = false;
 
   constructor(container: HTMLElement, onTelemetry: (snap: TelemetrySnapshot) => void) {
@@ -486,6 +487,10 @@ export class DesertRacingEngine {
 
     const rawDt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
+    if (rawDt > 0.0005) {
+      const instantFps = Math.min(240, 1 / rawDt);
+      this.fpsSmoothed = this.fpsSmoothed * 0.92 + instantFps * 0.08;
+    }
 
     if (this.phase !== 'paused') {
       this.shaderTime += rawDt;
@@ -845,6 +850,7 @@ export class DesertRacingEngine {
       wrongWay,
       cameraMode: this.cameraMode,
       quality: this.quality,
+      fps: Math.round(this.fpsSmoothed),
       muted: this.audio.muted,
       racers,
       nextCheckpointPos: { x: cp.position.x, z: cp.position.z },
