@@ -395,13 +395,13 @@ export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial
         float wSandB = smoothstep(0.30, 0.72, macroPatch) * (1.0 - wRed);
         float wSandA = max(0.0, 1.0 - wRed - wSandB);
 
-        vec3 colA = mix(texture2D(uSandADiff, uvFineA).rgb, texture2D(uSandADiff, uvCoarseA).rgb, 0.46) * vec3(0.86, 0.64, 0.38);
-        vec3 colB = texture2D(uSandBDiff, uvB).rgb * vec3(0.88, 0.68, 0.42);
-        vec3 colC = texture2D(uRedDiff, uvC).rgb * vec3(0.92, 0.64, 0.42);
+        vec3 colA = mix(texture2D(uSandADiff, uvFineA).rgb, texture2D(uSandADiff, uvCoarseA).rgb, 0.46) * vec3(1.24, 1.00, 0.70);
+        vec3 colB = texture2D(uSandBDiff, uvB).rgb * vec3(1.20, 0.98, 0.70);
+        vec3 colC = texture2D(uRedDiff, uvC).rgb * vec3(1.14, 0.86, 0.62);
 
         vec3 blendedAlbedo = colA * wSandA + colB * wSandB + colC * wRed;
-        // Subtle macro desert dune tint variation so vast dunes look rich golden-tan
-        blendedAlbedo *= (0.86 + 0.22 * microPatch);
+        // Subtle macro desert dune tint variation so vast dunes look warm golden-tan
+        blendedAlbedo *= (0.92 + 0.18 * microPatch);
         diffuseColor.rgb *= blendedAlbedo;
         `
       )
@@ -493,10 +493,10 @@ export function createColorGradePass(): ShaderPass {
       tDiffuse: { value: null },
       uTime: { value: 0.0 },
       uHeatStrength: { value: 0.75 },
-      uExposure: { value: 0.98 },
-      uContrast: { value: 1.06 },
-      uSaturation: { value: 1.12 },
-      uVignette: { value: 0.22 },
+      uExposure: { value: 1.02 },
+      uContrast: { value: 1.02 },
+      uSaturation: { value: 1.1 },
+      uVignette: { value: 0.18 },
     },
     vertexShader: `
       varying vec2 vUv;
