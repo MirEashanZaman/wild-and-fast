@@ -83,19 +83,23 @@ export function RaceHUD({
       <div className="flex items-start justify-between gap-4">
         {/* Top-Left: Position, Lap & Checkpoint Progress */}
         <div className="hud-panel flex items-center gap-4 rounded-2xl px-4 py-3">
-          {telemetry.totalRacers > 1 && (
-            <div className="border-r border-white/10 pr-4">
-              <div className="text-[10px] font-semibold tracking-widest text-amber-300/75 uppercase">
-                POS
-              </div>
-              <div className="font-display text-3xl leading-none font-bold text-amber-400">
-                {formatOrdinal(telemetry.position)}
-                <span className="ml-1 text-sm font-medium text-amber-100/50">
-                  /{telemetry.totalRacers}
-                </span>
-              </div>
+          <div className="border-r border-white/10 pr-4">
+            <div className="text-[10px] font-semibold tracking-widest text-amber-300/75 uppercase">
+              {telemetry.totalRacers > 1 ? 'POS' : 'MODE'}
             </div>
-          )}
+            <div className="font-display text-3xl leading-none font-bold text-amber-400">
+              {telemetry.totalRacers > 1 ? (
+                <>
+                  {formatOrdinal(telemetry.position)}
+                  <span className="ml-1 text-sm font-medium text-amber-100/50">
+                    /{telemetry.totalRacers}
+                  </span>
+                </>
+              ) : (
+                'SOLO'
+              )}
+            </div>
+          </div>
 
           <div>
             <div className="text-[10px] font-semibold tracking-widest text-amber-300/75 uppercase">
