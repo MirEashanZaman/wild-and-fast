@@ -7,11 +7,8 @@ import {
   createRallyRoadTextures,
 } from './textures';
 import {
-  applySubsurfaceScattering,
   createBlendedDesertTerrainMaterial,
-  createPlanarReflector,
   createVolumetricShaftMaterial,
-  createWaterCausticsMaterial,
   DESERT_SUN_DIR,
   ensureAOChannel,
 } from './shaders';
@@ -354,32 +351,16 @@ export function buildDesertTrack(
     scene.add(mesa);
   }
 
-  // 7. Desert Oasis with Planar Reflections + Animated Water Caustics + Fresnel + SSS Palm Fronds!
-  const causticsMat = createWaterCausticsMaterial();
-  buildDesertOasis(scene, 148, 62, sampleGroundHeight(148, 62), causticsMat);
+  // 7. Lightweight Desert Oasis (HDRI IBL water reflection — no planar reflector or water caustics)
+  buildDesertOasis(scene, 148, 62, sampleGroundHeight(148, 62));
 
-  // Roadside Rally Pennant Flags with Subsurface Scattering fabric translucency
+  // Roadside Rally Pennant Flags
   buildRoadsideDetails(scene, curve, roadWidth);
 
-  // Saguaro Cacti, Desert Sagebrush Shrubs (with SSS!) & Sculpted PBR Sandstone Boulders
-  const cactusMat = applySubsurfaceScattering(
-    new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 }),
-    '#9be85a',
-    0.52,
-    2.8
-  );
-  const shrubMat = applySubsurfaceScattering(
-    new THREE.MeshStandardMaterial({ color: '#6b7042', roughness: 0.88 }),
-    '#b8b86b',
-    0.55,
-    2.5
-  );
-  const dryShrubMat = applySubsurfaceScattering(
-    new THREE.MeshStandardMaterial({ color: '#8a764c', roughness: 0.92 }),
-    '#d4b47c',
-    0.45,
-    2.4
-  );
+  // Saguaro Cacti, Desert Sagebrush Shrubs & Sculpted PBR Sandstone Boulders
+  const cactusMat = new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 });
+  const shrubMat = new THREE.MeshStandardMaterial({ color: '#6b7042', roughness: 0.88 });
+  const dryShrubMat = new THREE.MeshStandardMaterial({ color: '#8a764c', roughness: 0.92 });
 
   for (let i = 0; i < 180; i++) {
     const rx = centerX + (seededRand() - 0.5) * 520;
@@ -429,7 +410,6 @@ export function buildDesertTrack(
   };
 
   const updateShaders = (timeSec: number) => {
-    causticsMat.uniforms.uTime.value = timeSec;
     volumetricMat.uniforms.uTime.value = timeSec;
   };
 
@@ -726,37 +706,27 @@ function createSaguaroCactus(mat: THREE.Material, scale: number, rand: () => num
   return g;
 }
 
-function buildDesertOasis(
-  scene: THREE.Scene,
-  x: number,
-  z: number,
-  y: number,
-  causticsMat: THREE.ShaderMaterial
-) {
-  // 1. Planar Reflection Mirror Surface (real-time reflections of sky, palms, mesas & cars!)
-  const reflector = createPlanarReflector(15.2);
-  reflector.position.set(x, y + 0.14, z);
-  scene.add(reflector);
+function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
+  // Lightweight PBR oasis water using HDRI sky IBL reflections (no planar reflector or caustics)
+  const waterGeo = new THREE.CircleGeometry(15.2, 32);
+  waterGeo.rotateX(-Math.PI / 2);
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: '#1b6d7c',
+    roughness: 0.14,
+    metalness: 0.25,
+    envMapIntensity: 1.45,
+  });
+  const water = new THREE.Mesh(waterGeo, waterMat);
+  water.position.set(x, y + 0.16, z);
+  water.receiveShadow = true;
+  scene.add(water);
 
-  // 2. Animated Water Caustics + Fresnel translucent shimmer overlay
-  const causticsGeo = new THREE.CircleGeometry(15.5, 32);
-  causticsGeo.rotateX(-Math.PI / 2);
-  const causticsMesh = new THREE.Mesh(causticsGeo, causticsMat);
-  causticsMesh.position.set(x, y + 0.2, z);
-  scene.add(causticsMesh);
-
-  // 3. Palm Trees with Subsurface Scattering (SSS) glowing green fronds!
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#78502d', roughness: 0.9 });
-  const leafMat = applySubsurfaceScattering(
-    new THREE.MeshStandardMaterial({
-      color: '#2f7a3e',
-      roughness: 0.68,
-      side: THREE.DoubleSide,
-    }),
-    '#a3e635',
-    0.78,
-    2.6
-  );
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: '#2f7a3e',
+    roughness: 0.72,
+    side: THREE.DoubleSide,
+  });
 
   for (let i = 0; i < 8; i++) {
     const angle = (i / 8) * Math.PI * 2 + 0.3;
@@ -790,18 +760,8 @@ function buildDesertOasis(
 function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, roadWidth: number) {
   const up = new THREE.Vector3(0, 1, 0);
   const poleMat = new THREE.MeshStandardMaterial({ color: '#e4e4e7', roughness: 0.4 });
-  const flagOrange = applySubsurfaceScattering(
-    new THREE.MeshStandardMaterial({ color: '#f97316', side: THREE.DoubleSide, roughness: 0.58 }),
-    '#fdba74',
-    0.72,
-    2.4
-  );
-  const flagAmber = applySubsurfaceScattering(
-    new THREE.MeshStandardMaterial({ color: '#facc15', side: THREE.DoubleSide, roughness: 0.58 }),
-    '#fef08a',
-    0.72,
-    2.4
-  );
+  const flagOrange = new THREE.MeshStandardMaterial({ color: '#f97316', side: THREE.DoubleSide, roughness: 0.6 });
+  const flagAmber = new THREE.MeshStandardMaterial({ color: '#facc15', side: THREE.DoubleSide, roughness: 0.6 });
 
   const count = 44;
   for (let i = 0; i < count; i++) {
