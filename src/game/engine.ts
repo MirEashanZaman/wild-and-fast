@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import RAPIER from '@dimforge/rapier3d-compat';
+import { initJolt, JoltPhysicsWorld } from './physics';
 import { createDesertSkyDome } from './textures';
 import {
   createColorGradePass,
@@ -99,8 +99,7 @@ export class DesertRacingEngine {
   private sunLight!: THREE.DirectionalLight;
   private shaderTime = 0;
 
-  private rapier!: typeof RAPIER;
-  private world!: RAPIER.World;
+  private world!: JoltPhysicsWorld;
   private track!: DesertTrack;
   private player!: PlayerVehicle;
   private aiRacers: AIRacer[] = [];
@@ -165,9 +164,8 @@ export class DesertRacingEngine {
   }
 
   public async init(): Promise<MinimapPoint[]> {
-    await RAPIER.init();
+    const jolt = await initJolt();
     if (this.disposed) return [];
-    this.rapier = RAPIER;
 
     // 1. Three.js Renderer + Correct sRGB Output + ACES Filmic Tone Mapping + Soft Directional Shadows
     THREE.ColorManagement.enabled = true;
@@ -280,11 +278,11 @@ export class DesertRacingEngine {
     // Apply saved Low/Medium/High quality preset for 60 FPS laptop performance
     this.applyQualityPreset(this.quality);
 
-    // 3. Rapier Physics World
-    this.world = new this.rapier.World({ x: 0, y: -15.5, z: 0 });
+    // 3. JoltPhysics World
+    this.world = new JoltPhysicsWorld(jolt, -14.5);
 
     // 4. Track, Tire Tracks & Particles
-    this.track = buildDesertTrack(this.scene, this.rapier, this.world);
+    this.track = buildDesertTrack(this.scene, this.world);
     this.track.setLightShaftsSunDirection(this.sunDirection);
     this.track.setLightShaftsVisible(this.quality !== 'low');
     this.tireTracks = new DesertTireTracks(this.scene);
@@ -485,10 +483,10 @@ export class DesertRacingEngine {
 
   private spawnRacers(cfg: RaceConfig) {
     if (this.player) {
-      this.player.dispose(this.scene, this.world);
+      this.player.dispose(this.scene);
     }
     for (const ai of this.aiRacers) {
-      ai.dispose(this.scene, this.world);
+      ai.dispose(this.scene);
     }
     this.aiRacers = [];
 
@@ -501,7 +499,6 @@ export class DesertRacingEngine {
     const playerPos = startPt.clone().addScaledVector(right, cfg.mode === 'race' ? -3.4 : 0);
     this.player = new PlayerVehicle(
       this.scene,
-      this.rapier,
       this.world,
       cfg.vehicleId,
       playerPos,
@@ -520,7 +517,6 @@ export class DesertRacingEngine {
         this.aiRacers.push(
           new AIRacer(
             this.scene,
-            this.rapier,
             this.world,
             this.track,
             r.id,
@@ -636,7 +632,7 @@ export class DesertRacingEngine {
           : limitsCfg.shoulderDrag
         : 0;
 
-    // Fixed-timestep Rapier physics loop (Player + Physics-backed AI cars collide natively in Rapier!)
+    // Fixed-timestep JoltPhysics loop (Player WheeledVehicleController + AI dynamic bodies collide natively!)
     const preProgress = this.computePlayerProgress(preClosest.t);
     const allowAIDrive = this.phase === 'racing' || this.phase === 'finished';
     this.accumulator += dt;
@@ -646,7 +642,7 @@ export class DesertRacingEngine {
       for (const ai of this.aiRacers) {
         ai.stepPhysics(fixedStep, allowAIDrive, preProgress, this.raceTimeMs);
       }
-      this.world.step();
+      this.world.step(fixedStep, 1);
       this.accumulator -= fixedStep;
       steps++;
     }
@@ -1115,14 +1111,14 @@ export class DesertRacingEngine {
     window.removeEventListener('blur', this.handleWindowBlur);
     this.audio.dispose();
     if (this.player && this.world) {
-      this.player.dispose(this.scene, this.world);
+      this.player.dispose(this.scene);
     }
     if (this.world) {
       for (const ai of this.aiRacers) {
-        ai.dispose(this.scene, this.world);
+        ai.dispose(this.scene);
       }
       this.aiRacers = [];
-      this.world.free();
+      this.world.dispose();
     }
     this.tireTracks?.dispose(this.scene);
     this.particles?.dispose(this.scene);
