@@ -248,15 +248,14 @@ export function MainMenu({
             </div>
           </div>
 
-          <motion.button
-            whileHover={{ scale: 1.015 }}
-            whileTap={{ scale: 0.985 }}
+          <button
+            type="button"
             onClick={onStart}
-            className="hud-accent-stripe font-display mt-4 flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl py-3.5 text-lg font-bold tracking-wider text-stone-950 uppercase shadow-[0_10px_30px_rgba(234,88,12,0.45)] transition hover:brightness-110"
+            className="hud-accent-stripe font-display mt-4 flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl py-3.5 text-lg font-bold tracking-wider text-stone-950 uppercase shadow-[0_10px_30px_rgba(234,88,12,0.45)] transition hover:scale-[1.015] hover:brightness-110 active:scale-[0.985]"
           >
             <Play className="h-5 w-5 fill-stone-950" />
             Launch Desert Rally
-          </motion.button>
+          </button>
         </div>
       </motion.div>
     </motion.div>
