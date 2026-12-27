@@ -480,9 +480,9 @@ export function buildDesertTrack(
     addCylinderCollider(p.x, p.y + 4.5, p.z, 4.5, 0.46, 'palm');
   }
 
-  // Roadside Rally Pennant Flags & Dakar Corner Chevron Boards (Instanced for 60 FPS!)
+  // Roadside Rally Pennant Flags & Dakar Corner Chevron Boards + Low Sharp-Corner Barriers (Instanced!)
   buildRoadsideDetails(scene, curve, roadWidth);
-  buildCornerChevrons(scene, curve, roadWidth);
+  buildCornerChevrons(scene, curve, roadWidth, boulderMat, addBoxCollider);
 
   // Saguaro Cacti, Desert Sagebrush Shrubs & Sculpted PBR Sandstone Boulders — ALL INSTANCED (~6 draw calls total!)
   const cactusMat = new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 });
@@ -1137,8 +1137,23 @@ function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3,
   scene.add(oInst, cInst);
 }
 
-/** Instanced Dakar rally corner chevron boards along sharp outside turns (2 draw calls total) */
-function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, roadWidth: number) {
+/** Instanced Dakar rally corner chevron boards + low rock/Jersey barriers ONLY on sharp outside turns */
+function buildCornerChevrons(
+  scene: THREE.Scene,
+  curve: THREE.CatmullRomCurve3,
+  roadWidth: number,
+  rockMat: THREE.Material,
+  addBoxCollider: (
+    x: number,
+    y: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    yawRad: number,
+    kind: ObstacleCollider['kind']
+  ) => void
+) {
   const up = new THREE.Vector3(0, 1, 0);
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -1166,6 +1181,7 @@ function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, 
 
   const panelMats: THREE.Matrix4[] = [];
   const postMats: THREE.Matrix4[] = [];
+  const barrierMats: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
   const postLocalL = new THREE.Vector3(-0.9, 0.7, 0);
   const postLocalR = new THREE.Vector3(0.9, 0.7, 0);
@@ -1182,7 +1198,7 @@ function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, 
     const outsideSign = crossY > 0 ? 1 : -1;
     const pt = curve.getPointAt(t);
     const right = new THREE.Vector3().crossVectors(tanNow, up).normalize();
-    const bPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 1.8));
+    const bPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 2.6));
 
     dummy.position.set(bPos.x, bPos.y + 1.65, bPos.z);
     dummy.lookAt(pt.x - tanNow.x * 14, bPos.y + 1.65, pt.z - tanNow.z * 14);
@@ -1197,6 +1213,21 @@ function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, 
     );
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalL.x, postLocalL.y, 0)));
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalR.x, postLocalR.y, 0)));
+
+    // Low weathered rock barrier berm on the outside of sharp turns (no invisible walls on straights)
+    if (Math.abs(crossY) >= 0.088) {
+      const barPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 1.35));
+      const yaw = Math.atan2(tanNow.x, tanNow.z);
+      const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
+      barrierMats.push(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(barPos.x, barPos.y + 0.52, barPos.z),
+          q,
+          new THREE.Vector3(1, 1, 1)
+        )
+      );
+      addBoxCollider(barPos.x, barPos.y + 0.55, barPos.z, 0.72, 0.58, 2.35, yaw, 'rock');
+    }
   }
 
   if (panelMats.length > 0) {
@@ -1209,6 +1240,17 @@ function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, 
     postMats.forEach((m, idx) => postInst.setMatrixAt(idx, m));
     postInst.instanceMatrix.needsUpdate = true;
     scene.add(pInst, postInst);
+  }
+
+  if (barrierMats.length > 0) {
+    const barGeo = new THREE.BoxGeometry(1.35, 1.05, 4.6);
+    displaceRockGeometry(barGeo, 0.08, 777);
+    const barInst = new THREE.InstancedMesh(barGeo, rockMat, barrierMats.length);
+    barInst.castShadow = true;
+    barInst.receiveShadow = true;
+    barrierMats.forEach((m, idx) => barInst.setMatrixAt(idx, m));
+    barInst.instanceMatrix.needsUpdate = true;
+    scene.add(barInst);
   }
 }
 
