@@ -173,7 +173,7 @@ export class DesertRacingEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
 
-    // Ensure canvas always fills container and never stacks under a stale element
+    // Ensure canvas always fills container, stays behind UI, and never intercepts UI clicks
     this.container.innerHTML = '';
     const canvas = this.renderer.domElement;
     canvas.style.position = 'absolute';
@@ -181,6 +181,8 @@ export class DesertRacingEngine {
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.display = 'block';
+    canvas.style.zIndex = '0';
+    canvas.style.pointerEvents = 'none';
     this.container.appendChild(canvas);
 
     // 2. Scene, Instant Fallback Sky + Poly Haven CC0 HDRI Sky & Warm Desert Distance Haze
@@ -761,9 +763,10 @@ export class DesertRacingEngine {
     // Update Camera
     this.updateCamera(dt, playerPos);
 
-    // Throttled HUD telemetry (~25Hz for silky-smooth React gauges with tiny overhead)
+    // Throttled HUD telemetry (25Hz while racing, 2Hz on menu so UI buttons never drop clicks)
     this.telemetryTimer += dt;
-    if (this.telemetryTimer >= 0.04) {
+    const telemetryInterval = this.phase === 'racing' || this.phase === 'countdown' ? 0.04 : 0.5;
+    if (this.telemetryTimer >= telemetryInterval) {
       this.telemetryTimer = 0;
       this.emitTelemetry();
     }
@@ -826,6 +829,7 @@ export class DesertRacingEngine {
   }
 
   private emitTelemetry() {
+    if (this.disposed || !this.player || !this.track) return;
     const pos = this.player.getPosition();
     const fwd = this.player.getForwardVector();
     const closest = this.track.getClosestTrackT(pos);
