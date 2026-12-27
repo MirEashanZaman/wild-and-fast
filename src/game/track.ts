@@ -363,8 +363,9 @@ export function buildDesertTrack(
   // 7. Lightweight Desert Oasis (HDRI IBL water reflection — no planar reflector or water caustics)
   buildDesertOasis(scene, 148, 62, sampleGroundHeight(148, 62));
 
-  // Roadside Rally Pennant Flags
+  // Roadside Rally Pennant Flags & Dakar Corner Chevron Boards on sharp turns
   buildRoadsideDetails(scene, curve, roadWidth);
+  buildCornerChevrons(scene, curve, roadWidth);
 
   // Saguaro Cacti, Desert Sagebrush Shrubs & Sculpted PBR Sandstone Boulders
   const cactusMat = new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 });
@@ -805,6 +806,63 @@ function buildRoadsideDetails(scene: THREE.Scene, curve: THREE.CatmullRomCurve3,
     flag.position.set(fPos.x + right.x * side * 0.7, fPos.y + 3.2, fPos.z + right.z * side * 0.7);
     flag.lookAt(fPos.x + tan.x, fPos.y + 3.2, fPos.z + tan.z);
     scene.add(flag);
+  }
+}
+
+/** Places high-visibility Dakar rally corner chevron boards along sharp outside turns */
+function buildCornerChevrons(scene: THREE.Scene, curve: THREE.CatmullRomCurve3, roadWidth: number) {
+  const up = new THREE.Vector3(0, 1, 0);
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#18181b';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillStyle = '#f59e0b';
+  for (let i = 0; i < 3; i++) {
+    const x = 38 + i * 74;
+    ctx.beginPath();
+    ctx.moveTo(x, 18);
+    ctx.lineTo(x + 34, 18);
+    ctx.lineTo(x + 62, 64);
+    ctx.lineTo(x + 34, 110);
+    ctx.lineTo(x, 110);
+    ctx.lineTo(x + 28, 64);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const chevTex = new THREE.CanvasTexture(canvas);
+  chevTex.colorSpace = THREE.SRGBColorSpace;
+  const boardMat = new THREE.MeshStandardMaterial({ map: chevTex, roughness: 0.45 });
+  const postMat = new THREE.MeshStandardMaterial({ color: '#52525b', roughness: 0.6, metalness: 0.5 });
+
+  const samples = 110;
+  for (let i = 0; i < samples; i++) {
+    const t = i / samples;
+    const tNext = (t + 0.02) % 1;
+    const tanNow = curve.getTangentAt(t).normalize();
+    const tanNext = curve.getTangentAt(tNext).normalize();
+    const crossY = new THREE.Vector3().crossVectors(tanNow, tanNext).y;
+    if (Math.abs(crossY) < 0.075) continue;
+
+    // Place chevron on the OUTSIDE of the bend facing oncoming racers
+    const outsideSign = crossY > 0 ? 1 : -1;
+    const pt = curve.getPointAt(t);
+    const right = new THREE.Vector3().crossVectors(tanNow, up).normalize();
+    const bPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 1.8));
+
+    const board = new THREE.Group();
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.25, 0.14), boardMat);
+    panel.position.y = 1.65;
+    panel.castShadow = true;
+    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 6), postMat);
+    p1.position.set(-0.9, 0.7, 0);
+    const p2 = p1.clone();
+    p2.position.x = 0.9;
+    board.add(panel, p1, p2);
+    board.position.copy(bPos);
+    board.lookAt(pt.clone().addScaledVector(tanNow, -14));
+    scene.add(board);
   }
 }
 
