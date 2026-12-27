@@ -32,6 +32,7 @@ import type {
 
 const STORAGE_KEY = 'wild_and_fast_best_times_v1';
 const QUALITY_STORAGE_KEY = 'wild_and_fast_quality_v1';
+const MOTION_BLUR_STORAGE_KEY = 'wild_and_fast_motion_blur_v1';
 const POLY_HAVEN_HDRI_URL = '/assets/hdri/evening_road_01_puresky_1k.hdr';
 
 export function loadSavedQuality(): QualityPreset {
@@ -42,6 +43,17 @@ export function loadSavedQuality(): QualityPreset {
     // ignore storage errors
   }
   return 'medium';
+}
+
+export function loadSavedMotionBlur(): boolean {
+  try {
+    const saved = localStorage.getItem(MOTION_BLUR_STORAGE_KEY);
+    if (saved === 'false') return false;
+    if (saved === 'true') return true;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
 }
 
 export function loadBestTimes(): BestTimeEntry[] {
@@ -81,6 +93,7 @@ export class DesertRacingEngine {
   private fallbackSkyDome: THREE.Mesh | null = null;
   private sunDirection = DESERT_SUN_DIR.clone();
   private quality: QualityPreset = loadSavedQuality();
+  private motionBlurEnabled: boolean = loadSavedMotionBlur();
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private sunLight!: THREE.DirectionalLight;
@@ -363,6 +376,26 @@ export class DesertRacingEngine {
     this.setQuality(next);
   }
 
+  public setMotionBlur(enabled: boolean) {
+    this.motionBlurEnabled = enabled;
+    try {
+      localStorage.setItem(MOTION_BLUR_STORAGE_KEY, String(enabled));
+    } catch {
+      // ignore storage errors
+    }
+    if (this.motionBlurPass) {
+      this.motionBlurPass.enabled = enabled && this.quality !== 'low';
+      if (!this.motionBlurPass.enabled) {
+        this.motionBlurPass.uniforms.uStrength.value = 0;
+      }
+    }
+    this.emitTelemetry();
+  }
+
+  public toggleMotionBlur() {
+    this.setMotionBlur(!this.motionBlurEnabled);
+  }
+
   private applyQualityPreset(preset: QualityPreset) {
     if (!this.renderer || !this.sunLight || !this.composer) return;
 
@@ -381,7 +414,10 @@ export class DesertRacingEngine {
 
     this.bloomPass.enabled = preset !== 'low';
     this.bloomPass.strength = preset === 'high' ? 0.30 : 0.22;
-    this.motionBlurPass.enabled = preset !== 'low';
+    this.motionBlurPass.enabled = this.motionBlurEnabled && preset !== 'low';
+    if (!this.motionBlurPass.enabled) {
+      this.motionBlurPass.uniforms.uStrength.value = 0;
+    }
     this.colorGradePass.enabled = true;
     this.colorGradePass.uniforms.uHeatStrength.value =
       preset === 'low' ? 0.0 : preset === 'medium' ? 0.65 : 1.0;
@@ -696,11 +732,11 @@ export class DesertRacingEngine {
       }
     }
 
-    // Drive radial velocity Motion Blur from player speed & nitro boost
+    // Drive light radial velocity Motion Blur from player speed & nitro boost (when enabled)
     const targetBlur =
-      this.phase === 'racing'
-        ? THREE.MathUtils.clamp((this.player.speedKmh - 75) / 145, 0, 1) * 0.65 +
-          (this.player.isBoosting ? 0.42 : 0)
+      this.phase === 'racing' && this.motionBlurPass.enabled
+        ? THREE.MathUtils.clamp((this.player.speedKmh - 85) / 145, 0, 1) * 0.42 +
+          (this.player.isBoosting ? 0.26 : 0)
         : 0;
     this.motionBlurPass.uniforms.uStrength.value = THREE.MathUtils.lerp(
       this.motionBlurPass.uniforms.uStrength.value,
@@ -854,6 +890,7 @@ export class DesertRacingEngine {
       wrongWay,
       cameraMode: this.cameraMode,
       quality: this.quality,
+      motionBlurEnabled: this.motionBlurEnabled,
       fps: Math.round(this.fpsSmoothed),
       muted: this.audio.muted,
       racers,
