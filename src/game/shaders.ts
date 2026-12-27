@@ -375,29 +375,33 @@ export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial
       .replace(
         '#include <map_fragment>',
         `
-        // Dual-scale rotated world UVs hide tiling repetition completely
+        // Domain-warped, dual-scale rotated world UVs completely eliminate repeating stripes
         vec2 wp = vTerrainWorldPos.xz;
-        vec2 uvFineA = wp * 0.065;
-        vec2 uvCoarseA = rotateUV(wp * 0.019, 0.64);
-        vec2 uvB = rotateUV(wp * 0.052, -0.42);
-        vec2 uvC = wp * 0.048;
+        float warpX = terrainFbm(wp * 0.016) - 0.5;
+        float warpZ = terrainFbm(wp * 0.016 + vec2(37.2, 19.8)) - 0.5;
+        vec2 warpedWp = wp + vec2(warpX, warpZ) * 9.5;
 
-        float macroPatch = terrainFbm(wp * 0.011);
-        float microPatch = terrainFbm(wp * 0.035 + 13.7);
+        vec2 uvFineA = warpedWp * 0.062;
+        vec2 uvCoarseA = rotateUV(warpedWp * 0.017, 0.72);
+        vec2 uvB = rotateUV(warpedWp * 0.049, -0.48);
+        vec2 uvC = rotateUV(warpedWp * 0.044, 0.25);
+
+        float macroPatch = terrainFbm(wp * 0.0095);
+        float microPatch = terrainFbm(wp * 0.032 + 13.7);
         float slope = clamp(1.0 - vTerrainWorldNormal.y, 0.0, 1.0);
 
         // Weights: 3-texture blend (wind-rippled sand + fine sand + cracked red earth on slopes/troughs)
         float wRed = smoothstep(0.05, 0.24, slope + (1.0 - smoothstep(0.0, 5.5, vTerrainWorldPos.y)) * 0.08 + (macroPatch - 0.5) * 0.14);
-        float wSandB = smoothstep(0.32, 0.72, macroPatch) * (1.0 - wRed);
+        float wSandB = smoothstep(0.30, 0.72, macroPatch) * (1.0 - wRed);
         float wSandA = max(0.0, 1.0 - wRed - wSandB);
 
-        vec3 colA = mix(texture2D(uSandADiff, uvFineA).rgb, texture2D(uSandADiff, uvCoarseA).rgb, 0.42);
+        vec3 colA = mix(texture2D(uSandADiff, uvFineA).rgb, texture2D(uSandADiff, uvCoarseA).rgb, 0.46);
         vec3 colB = texture2D(uSandBDiff, uvB).rgb * vec3(1.05, 0.96, 0.85);
         vec3 colC = texture2D(uRedDiff, uvC).rgb * vec3(1.08, 0.94, 0.84);
 
         vec3 blendedAlbedo = colA * wSandA + colB * wSandB + colC * wRed;
         // Subtle macro desert dune tint variation so vast dunes look natural from afar
-        blendedAlbedo *= (0.88 + 0.22 * microPatch);
+        blendedAlbedo *= (0.87 + 0.24 * microPatch);
         diffuseColor.rgb *= blendedAlbedo;
         `
       )
