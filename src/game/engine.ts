@@ -196,6 +196,7 @@ export class DesertRacingEngine {
         this.scene.environment = loaded.envMap;
         this.scene.environmentIntensity = this.quality === 'high' ? 1.0 : 0.88;
         this.sunDirection.copy(loaded.sunDirection);
+        this.track?.setLightShaftsSunDirection(this.sunDirection);
         if (this.fallbackSkyDome) {
           this.scene.remove(this.fallbackSkyDome);
           this.fallbackSkyDome.geometry.dispose();
@@ -258,6 +259,8 @@ export class DesertRacingEngine {
 
     // 4. Track, Tire Tracks & Particles
     this.track = buildDesertTrack(this.scene, this.rapier, this.world);
+    this.track.setLightShaftsSunDirection(this.sunDirection);
+    this.track.setLightShaftsVisible(this.quality !== 'low');
     this.tireTracks = new DesertTireTracks(this.scene);
     this.particles = new DesertParticleSystem(this.scene);
     this.particles.setQuality(this.quality, this.renderer.getPixelRatio());
@@ -390,6 +393,7 @@ export class DesertRacingEngine {
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
     this.particles?.setQuality(preset, dpr);
+    this.track?.setLightShaftsVisible(preset !== 'low');
   }
 
   public toggleMute() {
