@@ -143,6 +143,7 @@ export class DesertRacingEngine {
 
   public async init(): Promise<MinimapPoint[]> {
     await RAPIER.init();
+    if (this.disposed) return [];
     this.rapier = RAPIER;
 
     // 1. Three.js Renderer + Correct sRGB Output + ACES Filmic Tone Mapping + Soft Directional Shadows
@@ -157,7 +158,16 @@ export class DesertRacingEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.container.appendChild(this.renderer.domElement);
+
+    // Ensure canvas always fills container and never stacks under a stale element
+    this.container.innerHTML = '';
+    const canvas = this.renderer.domElement;
+    canvas.style.position = 'absolute';
+    canvas.style.inset = '0';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    this.container.appendChild(canvas);
 
     // 2. Scene, Instant Fallback Sky + Poly Haven CC0 HDRI Sky & Warm Desert Distance Haze
     this.scene = new THREE.Scene();
@@ -484,7 +494,11 @@ export class DesertRacingEngine {
       this.updateSimulation(rawDt);
     }
 
-    this.composer.render();
+    try {
+      this.composer.render();
+    } catch {
+      this.renderer.render(this.scene, this.camera);
+    }
   };
 
   private updateSimulation(dt: number) {
