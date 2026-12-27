@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   createBoostPadTexture,
@@ -796,7 +797,7 @@ function createSaguaroCactus(mat: THREE.Material, scale: number, rand: () => num
 }
 
 function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
-  // Lightweight PBR oasis water using HDRI sky IBL reflections (no planar reflector or caustics)
+  // Lightweight PBR oasis water using HDRI sky IBL reflections
   const waterGeo = new THREE.CircleGeometry(15.2, 32);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.MeshStandardMaterial({
@@ -810,40 +811,69 @@ function buildDesertOasis(scene: THREE.Scene, x: number, z: number, y: number) {
   water.receiveShadow = true;
   scene.add(water);
 
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#78502d', roughness: 0.9 });
-  const leafMat = new THREE.MeshStandardMaterial({
-    color: '#2f7a3e',
-    roughness: 0.72,
-    side: THREE.DoubleSide,
-  });
+  // Load textured CC0 Quaternius palm trees and render them as 2 InstancedMeshes (2 draw calls total!)
+  const palmTransformsA: THREE.Matrix4[] = [];
+  const palmTransformsB: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
 
-  for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * Math.PI * 2 + 0.3;
-    const dist = 15.8 + (i % 3) * 2.5;
+  const totalPalms = 12;
+  for (let i = 0; i < totalPalms; i++) {
+    const angle = (i / totalPalms) * Math.PI * 2 + 0.25;
+    const dist = 15.6 + (i % 3) * 2.4;
     const px = x + Math.cos(angle) * dist;
     const pz = z + Math.sin(angle) * dist;
+    const scale = 0.85 + (i % 3) * 0.18;
 
-    const palm = new THREE.Group();
-    const h = 7.5 + (i % 3) * 1.8;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.42, h, 7), trunkMat);
-    trunk.position.y = h * 0.5;
-    trunk.rotation.z = 0.08 * (i % 2 === 0 ? 1 : -1);
-    trunk.castShadow = true;
-    palm.add(trunk);
+    dummy.position.set(px, y - 0.15, pz);
+    dummy.rotation.set(0, angle + i * 1.1, 0);
+    dummy.scale.setScalar(scale);
+    dummy.updateMatrix();
 
-    for (let f = 0; f < 6; f++) {
-      const frond = new THREE.Mesh(new THREE.ConeGeometry(0.85, 4.2, 4), leafMat);
-      frond.position.set(0, h, 0);
-      frond.rotation.y = (f / 6) * Math.PI * 2;
-      frond.rotation.x = 1.15;
-      frond.translateY(1.8);
-      frond.castShadow = true;
-      palm.add(frond);
-    }
-
-    palm.position.set(px, y - 0.3, pz);
-    scene.add(palm);
+    if (i % 2 === 0) palmTransformsA.push(dummy.matrix.clone());
+    else palmTransformsB.push(dummy.matrix.clone());
   }
+
+  const gltfLoader = new GLTFLoader();
+  gltfLoader
+    .loadAsync('/assets/props/palm_trees.glb')
+    .then((gltf) => {
+      const mountInstancedPalm = (nodeName: string, matrices: THREE.Matrix4[]) => {
+        if (matrices.length === 0) return;
+        const src = gltf.scene.getObjectByName(nodeName) as THREE.Mesh | undefined;
+        if (!src || !src.isMesh) return;
+
+        const geo = src.geometry.clone();
+        geo.computeBoundingBox();
+        const box = geo.boundingBox!;
+        const rawH = Math.max(0.1, box.max.y - box.min.y);
+        const normScale = 10.5 / rawH;
+        geo.translate(-(box.min.x + box.max.x) * 0.5, -box.min.y, -(box.min.z + box.max.z) * 0.5);
+        geo.scale(normScale, normScale, normScale);
+
+        const srcMat = src.material as THREE.MeshStandardMaterial;
+        if (srcMat?.map) {
+          srcMat.map.colorSpace = THREE.SRGBColorSpace;
+          srcMat.map.anisotropy = 4;
+        }
+        const mat = srcMat.clone();
+        mat.roughness = 0.82;
+        mat.metalness = 0.02;
+        mat.side = THREE.DoubleSide;
+
+        const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        matrices.forEach((m, idx) => inst.setMatrixAt(idx, m));
+        inst.instanceMatrix.needsUpdate = true;
+        scene.add(inst);
+      };
+
+      mountInstancedPalm('Environment_PalmTree_3', palmTransformsA);
+      mountInstancedPalm('Environment_PalmTree_1', palmTransformsB);
+    })
+    .catch(() => {
+      // Gracefully skip if palm GLB unavailable
+    });
 }
 
 /** Instanced Roadside Rally Pennant Flags (3 draw calls total instead of 88) */
