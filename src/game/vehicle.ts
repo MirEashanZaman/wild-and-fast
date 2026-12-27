@@ -521,6 +521,7 @@ export class PlayerVehicle {
       .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
       .setLinearDamping(0.14)
       .setAngularDamping(0.85)
+      .setCcdEnabled(true) // Continuous Collision Detection prevents tunneling at nitro speed!
       .setCanSleep(false);
 
     this.chassisBody = world.createRigidBody(bodyDesc);
@@ -881,6 +882,23 @@ export class AIRacer {
     const right = new THREE.Vector3().crossVectors(tan, new THREE.Vector3(0, 1, 0)).normalize();
 
     this.position.copy(pt).addScaledVector(right, this.laneOffset);
+
+    // Resolve horizontal collisions against static obstacles (rocks, mesas, gate posts, palm trunks)
+    const carRadius = 1.45;
+    for (const obs of this.track.obstacles) {
+      const dx = this.position.x - obs.x;
+      const dz = this.position.z - obs.z;
+      const minDist = carRadius + obs.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = minDist - dist;
+        this.position.x += (dx / dist) * push;
+        this.position.z += (dz / dist) * push;
+        this.speedMs *= 0.85;
+      }
+    }
+
     this.position.y = this.track.sampleGroundHeight(this.position.x, this.position.z) + 0.56;
     this.heading = Math.atan2(tan.x, tan.z);
 
