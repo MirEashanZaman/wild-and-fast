@@ -602,7 +602,7 @@ export class PlayerVehicle {
     this.chassisBody.applyImpulse({ x: impulse.x, y: 0, z: impulse.z }, true);
   }
 
-  public stepPhysics(input: VehicleInput, dt: number, allowDrive: boolean) {
+  public stepPhysics(input: VehicleInput, dt: number, allowDrive: boolean, sandDrag = 0) {
     const rot = this.chassisBody.rotation();
     const q = new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w);
     const linvel = this.chassisBody.linvel();
@@ -678,6 +678,15 @@ export class PlayerVehicle {
     if (this.isBoosting && this.groundedWheels >= 2) {
       const f = forwardVec.clone().multiplyScalar(this.spec.boostForce * 1.15 * dt);
       this.chassisBody.applyImpulse({ x: f.x, y: 0, z: f.z }, true);
+    }
+
+    // Soft sandy shoulder resistance slows off-road cutting smoothly
+    if (sandDrag > 0 && this.groundedWheels >= 2) {
+      const dragFactor = Math.max(0, 1 - sandDrag * dt);
+      this.chassisBody.setLinvel(
+        { x: linvel.x * dragFactor, y: linvel.y, z: linvel.z * dragFactor },
+        true
+      );
     }
 
     if (this.speedKmh > 45 && this.groundedWheels >= 2) {
