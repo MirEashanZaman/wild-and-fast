@@ -157,9 +157,9 @@ export class DesertRacingEngine {
     this.renderer.toneMappingExposure = 0.96;
     this.container.appendChild(this.renderer.domElement);
 
-    // 2. Scene, Instant Fallback Sky + Poly Haven CC0 HDRI Sky & IBL Environment
+    // 2. Scene, Instant Fallback Sky + Poly Haven CC0 HDRI Sky & Warm Desert Distance Haze
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#dba978', 0.0019);
+    this.scene.fog = new THREE.FogExp2('#dca878', 0.0024);
     this.fallbackSkyDome = createDesertSkyDome();
     this.scene.add(this.fallbackSkyDome);
 
