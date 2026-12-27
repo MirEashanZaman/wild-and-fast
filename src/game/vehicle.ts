@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type RAPIER from '@dimforge/rapier3d-compat';
+import type JoltTypes from 'jolt-physics';
+import { LAYER_MOVING, type JoltPhysicsWorld } from './physics';
 import { VEHICLE_SPECS, type VehicleId, type VehicleSpec } from './types';
 import type { DesertTrack } from './track';
 import { applyFresnelEffect, createNitroFlameMaterial } from './shaders';
@@ -566,12 +567,17 @@ function updateSuspensionVisual(
 }
 
 /**
- * Player vehicle powered by Rapier's DynamicRayCastVehicleController
+ * Player vehicle powered by JoltPhysics's real WheeledVehicleController + VehicleConstraint:
+ * - Authentic engine torque curve, 6-speed automatic transmission, 4WD limited-slip differentials
+ * - Spring-damper off-road suspension, front/rear anti-roll bars & swept-cylinder wheel casts
+ * - Offset lower center of mass + LinearCast CCD (zero tunneling at nitro speed)
  */
 export class PlayerVehicle {
   public spec: VehicleSpec;
-  public chassisBody: RAPIER.RigidBody;
-  public controller: RAPIER.DynamicRayCastVehicleController;
+  public body: JoltTypes.Body;
+  public bodyId: JoltTypes.BodyID;
+  public constraint: JoltTypes.VehicleConstraint;
+  public controller: JoltTypes.WheeledVehicleController;
   public meshBundle: CarMeshBundle;
 
   public speedKmh = 0;
@@ -589,6 +595,9 @@ export class PlayerVehicle {
   public groundedWheels = 0;
   public currentSteer = 0;
 
+  private world: JoltPhysicsWorld;
+  private stepListener: JoltTypes.VehicleConstraintStepListener;
+  private collisionTester: JoltTypes.VehicleCollisionTesterCastCylinder;
   private wasBoosting = false;
   private nitroTime = 0;
   private wheelSpinAngles = [0, 0, 0, 0];
@@ -596,44 +605,65 @@ export class PlayerVehicle {
 
   constructor(
     scene: THREE.Scene,
-    rapier: typeof RAPIER,
-    world: RAPIER.World,
+    world: JoltPhysicsWorld,
     vehicleId: VehicleId,
     spawnPos: THREE.Vector3,
     spawnTangent: THREE.Vector3
   ) {
+    this.world = world;
     this.spec = VEHICLE_SPECS[vehicleId];
     this.meshBundle = buildCarMesh(this.spec);
     scene.add(this.meshBundle.root);
 
+    const j = world.jolt;
     const flatTan = new THREE.Vector3(spawnTangent.x, 0, spawnTangent.z).normalize();
     const yaw = Math.atan2(flatTan.x, flatTan.z);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
 
-    const bodyDesc = rapier.RigidBodyDesc.dynamic()
-      .setTranslation(spawnPos.x, spawnPos.y + 1.2, spawnPos.z)
-      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-      .setLinearDamping(0.14)
-      .setAngularDamping(0.85)
-      .setCcdEnabled(true) // Continuous Collision Detection prevents tunneling at nitro speed!
-      .setCanSleep(false);
-
-    this.chassisBody = world.createRigidBody(bodyDesc);
-
-    const halfW = this.spec.id === 'baja-titan' ? 1.0 : 0.92;
-    const halfH = 0.36;
-    const halfL = this.spec.id === 'baja-titan' ? 2.2 : 2.02;
-    const colliderDesc = rapier.ColliderDesc.cuboid(halfW, halfH, halfL)
-      .setTranslation(0, 0.32, 0)
-      .setMass(this.spec.mass)
-      .setFriction(0.35)
-      .setRestitution(0.24);
-    world.createCollider(colliderDesc, this.chassisBody);
-
-    this.controller = world.createVehicleController(this.chassisBody);
-    this.controller.indexUpAxis = 1;
-
     const isTruck = this.spec.id === 'baja-titan';
+    const halfW = isTruck ? 1.0 : 0.92;
+    const halfH = 0.36;
+    const halfL = isTruck ? 2.2 : 2.02;
+
+    // Lower center of mass by -0.35m for authentic desert rally cornering stability
+    const boxHalf = new j.Vec3(halfW, halfH, halfL);
+    const boxShapeSettings = new j.BoxShapeSettings(boxHalf, 0.05);
+    const comOffset = new j.Vec3(0, -0.32, 0);
+    const offsetSettings = new j.OffsetCenterOfMassShapeSettings(comOffset, boxShapeSettings);
+    const chassisShape = offsetSettings.Create().Get();
+
+    const pos = new j.RVec3(spawnPos.x, spawnPos.y + 1.1, spawnPos.z);
+    const rot = new j.Quat(q.x, q.y, q.z, q.w);
+    const bodySettings = new j.BodyCreationSettings(
+      chassisShape,
+      pos,
+      rot,
+      j.EMotionType_Dynamic,
+      LAYER_MOVING
+    );
+    bodySettings.mOverrideMassProperties = j.EOverrideMassProperties_CalculateInertia;
+    bodySettings.mMassPropertiesOverride.mMass = this.spec.mass;
+    bodySettings.mLinearDamping = 0.08;
+    bodySettings.mAngularDamping = 0.65;
+    bodySettings.mFriction = 0.35;
+    bodySettings.mRestitution = 0.22;
+    bodySettings.mMotionQuality = j.EMotionQuality_LinearCast; // CCD prevents tunneling at nitro speed!
+    bodySettings.mEnhancedInternalEdgeRemoval = true;
+    bodySettings.mAllowSleeping = false;
+
+    this.body = world.bodyInterface.CreateBody(bodySettings);
+    this.bodyId = this.body.GetID();
+    world.bodyInterface.AddBody(this.bodyId, j.EActivation_Activate);
+
+    j.destroy(bodySettings);
+    j.destroy(pos);
+    j.destroy(rot);
+    j.destroy(offsetSettings);
+    j.destroy(boxShapeSettings);
+    j.destroy(comOffset);
+    j.destroy(boxHalf);
+
+    // Configure Jolt VehicleConstraint + WheeledVehicleController
     const trackHalf = isTruck ? 1.08 : 1.01;
     const frontZ = isTruck ? 1.54 : 1.44;
     const rearZ = isTruck ? -1.46 : -1.36;
@@ -646,41 +676,139 @@ export class PlayerVehicle {
       new THREE.Vector3(-trackHalf, attachY, rearZ),
     ];
 
-    const suspensionDir = { x: 0, y: -1, z: 0 };
-    const axleDir = { x: -1, y: 0, z: 0 };
+    const vehicleSettings = new j.VehicleConstraintSettings();
+    vehicleSettings.mMaxPitchRollAngle = 1.1; // ~63 deg max pitch/roll
 
+    const controllerSettings = new j.WheeledVehicleControllerSettings();
+    // Real engine torque & RPM curve tuned to each desert racer class
+    const engine = controllerSettings.mEngine;
+    engine.mMaxTorque = isTruck ? 1220 : this.spec.id === 'mirage-gt' ? 1140 : 1080;
+    engine.mMinRPM = 1000;
+    engine.mMaxRPM = 7400;
+    engine.mInertia = 0.42;
+    engine.mAngularDamping = 0.2;
+
+    // Real 6-speed automatic rally transmission (crisp shifts without clutch slip)
+    const trans = controllerSettings.mTransmission;
+    trans.mMode = j.ETransmissionMode_Auto;
+    trans.mGearRatios.clear();
+    for (const r of [2.9, 2.1, 1.6, 1.25, 0.98, 0.78]) {
+      trans.mGearRatios.push_back(r);
+    }
+    trans.mReverseGearRatios.clear();
+    trans.mReverseGearRatios.push_back(-3.0);
+    trans.mSwitchTime = 0.08;
+    trans.mClutchReleaseTime = 0.08;
+    trans.mSwitchLatency = 0.18;
+    trans.mShiftUpRPM = 6200;
+    trans.mShiftDownRPM = 2400;
+    trans.mClutchStrength = 28.0;
+
+    // 4WD Limited-Slip Differentials (45% front / 55% rear rally bias)
+    controllerSettings.mDifferentials.clear();
+    const frontDiff = new j.VehicleDifferentialSettings();
+    frontDiff.mLeftWheel = 0;
+    frontDiff.mRightWheel = 1;
+    frontDiff.mDifferentialRatio = 3.4;
+    frontDiff.mEngineTorqueRatio = 0.45;
+    frontDiff.mLimitedSlipRatio = 1.4;
+    controllerSettings.mDifferentials.push_back(frontDiff);
+
+    const rearDiff = new j.VehicleDifferentialSettings();
+    rearDiff.mLeftWheel = 2;
+    rearDiff.mRightWheel = 3;
+    rearDiff.mDifferentialRatio = 3.4;
+    rearDiff.mEngineTorqueRatio = 0.55;
+    rearDiff.mLimitedSlipRatio = 1.4;
+    controllerSettings.mDifferentials.push_back(rearDiff);
+    controllerSettings.mDifferentialLimitedSlipRatio = 1.4;
+
+    vehicleSettings.mController = controllerSettings;
+
+    // 4 Off-Road Rally Wheels with Spring-Damper Suspension & Desert Tire Friction Curves
+    vehicleSettings.mWheels.clear();
+    const suspFreq = isTruck ? 1.95 : 2.15;
+    const suspDamp = 0.65;
     for (let i = 0; i < 4; i++) {
       const p = this.wheelOffsets[i];
-      this.controller.addWheel(
-        { x: p.x, y: p.y, z: p.z },
-        suspensionDir,
-        axleDir,
-        this.spec.suspensionRestLength,
-        this.spec.wheelRadius
-      );
-      this.controller.setWheelSuspensionStiffness(i, this.spec.suspensionStiffness);
-      this.controller.setWheelSuspensionCompression(i, this.spec.suspensionCompression);
-      this.controller.setWheelSuspensionRelaxation(i, this.spec.suspensionRelaxation);
-      this.controller.setWheelMaxSuspensionTravel(i, 0.36);
-      this.controller.setWheelMaxSuspensionForce(i, 28000);
-      this.controller.setWheelFrictionSlip(i, this.spec.frictionSlip);
-      this.controller.setWheelSideFrictionStiffness(i, 1.15);
+      const w = new j.WheelSettingsWV();
+      w.mPosition = new j.Vec3(p.x, p.y, p.z);
+      w.mSuspensionDirection = new j.Vec3(0, -1, 0);
+      w.mSteeringAxis = new j.Vec3(0, 1, 0);
+      w.mWheelUp = new j.Vec3(0, 1, 0);
+      w.mWheelForward = new j.Vec3(0, 0, 1);
+      w.mSuspensionMinLength = 0.14;
+      w.mSuspensionMaxLength = this.spec.suspensionRestLength + 0.18;
+      w.mSuspensionPreloadLength = 0.04;
+      w.mSuspensionSpring.mFrequency = suspFreq;
+      w.mSuspensionSpring.mDamping = suspDamp;
+      w.mRadius = this.spec.wheelRadius;
+      w.mWidth = this.spec.wheelWidth;
+      w.mInertia = 1.4;
+      w.mAngularDamping = 0.18;
+      w.mMaxSteerAngle = i < 2 ? this.spec.maxSteerAngle : 0;
+      w.mMaxBrakeTorque = i < 2 ? 2600 : 1900;
+      w.mMaxHandBrakeTorque = i < 2 ? 0 : 4800;
+
+      // Off-road knobby tire grip curves (high traction on packed sand, progressive drift slip)
+      w.mLongitudinalFriction.Clear();
+      w.mLongitudinalFriction.AddPoint(0.0, 0.0);
+      w.mLongitudinalFriction.AddPoint(0.06, 2.2);
+      w.mLongitudinalFriction.AddPoint(0.25, 1.85);
+
+      w.mLateralFriction.Clear();
+      w.mLateralFriction.AddPoint(0.0, 0.0);
+      w.mLateralFriction.AddPoint(3.0, 2.05);
+      w.mLateralFriction.AddPoint(20.0, 1.6);
+
+      vehicleSettings.mWheels.push_back(w);
     }
 
+    // Front & Rear Anti-Roll Bars keep off-road cornering flat and responsive
+    vehicleSettings.mAntiRollBars.clear();
+    const frontBar = new j.VehicleAntiRollBar();
+    frontBar.mLeftWheel = 0;
+    frontBar.mRightWheel = 1;
+    frontBar.mStiffness = 1500;
+    vehicleSettings.mAntiRollBars.push_back(frontBar);
+
+    const rearBar = new j.VehicleAntiRollBar();
+    rearBar.mLeftWheel = 2;
+    rearBar.mRightWheel = 3;
+    rearBar.mStiffness = 1400;
+    vehicleSettings.mAntiRollBars.push_back(rearBar);
+
+    this.constraint = new j.VehicleConstraint(this.body, vehicleSettings);
+    this.collisionTester = new j.VehicleCollisionTesterCastCylinder(LAYER_MOVING, 0.05);
+    this.constraint.SetVehicleCollisionTester(this.collisionTester);
+    this.controller = j.castObject(this.constraint.GetController(), j.WheeledVehicleController);
+
+    world.physicsSystem.AddConstraint(this.constraint);
+    this.stepListener = new j.VehicleConstraintStepListener(this.constraint);
+    world.physicsSystem.AddStepListener(this.stepListener);
+
+    j.destroy(vehicleSettings);
     this.syncVisuals(0.016);
   }
 
   public resetTo(pos: THREE.Vector3, tangent: THREE.Vector3) {
+    const j = this.world.jolt;
     const flatTan = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
     const q = new THREE.Quaternion().setFromAxisAngle(
       new THREE.Vector3(0, 1, 0),
       Math.atan2(flatTan.x, flatTan.z)
     );
 
-    this.chassisBody.setTranslation({ x: pos.x, y: pos.y + 1.15, z: pos.z }, true);
-    this.chassisBody.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
-    this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    const jPos = new j.RVec3(pos.x, pos.y + 1.1, pos.z);
+    const jRot = new j.Quat(q.x, q.y, q.z, q.w);
+    const zero = new j.Vec3(0, 0, 0);
+    this.world.bodyInterface.SetPositionRotationAndVelocity(this.bodyId, jPos, jRot, zero, zero);
+    this.world.bodyInterface.ActivateBody(this.bodyId);
+    j.destroy(jPos);
+    j.destroy(jRot);
+    j.destroy(zero);
+
+    this.controller.SetDriverInput(0, 0, 1, 0);
     this.currentSteer = 0;
     this.speedKmh = 0;
     this.forwardSpeedMs = 0;
@@ -689,18 +817,25 @@ export class PlayerVehicle {
 
   public applyPadBoost() {
     this.boost = Math.min(100, this.boost + 32);
-    const rot = this.chassisBody.rotation();
-    const q = new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w);
-    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
-    const impulse = forward.multiplyScalar(this.spec.mass * 10.5);
-    this.chassisBody.applyImpulse({ x: impulse.x, y: 0, z: impulse.z }, true);
+    const j = this.world.jolt;
+    const forward = this.getForwardVector();
+    const imp = new j.Vec3(
+      forward.x * this.spec.mass * 10.5,
+      0,
+      forward.z * this.spec.mass * 10.5
+    );
+    this.world.bodyInterface.AddImpulse(this.bodyId, imp);
+    j.destroy(imp);
   }
 
   public stepPhysics(input: VehicleInput, dt: number, allowDrive: boolean, sandDrag = 0) {
-    const rot = this.chassisBody.rotation();
-    const q = new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w);
-    const linvel = this.chassisBody.linvel();
-    const velVec = new THREE.Vector3(linvel.x, linvel.y, linvel.z);
+    const j = this.world.jolt;
+    const bi = this.world.bodyInterface;
+
+    const rot = this.body.GetRotation();
+    const q = new THREE.Quaternion(rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW());
+    const linvel = this.body.GetLinearVelocity();
+    const velVec = new THREE.Vector3(linvel.GetX(), linvel.GetY(), linvel.GetZ());
 
     const forwardVec = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
     const rightVec = new THREE.Vector3(-1, 0, 0).applyQuaternion(q);
@@ -710,13 +845,10 @@ export class PlayerVehicle {
     this.lateralSpeedMs = velVec.dot(rightVec);
     this.speedKmh = Math.abs(this.forwardSpeedMs) * 3.6;
 
-    const speedFactor = THREE.MathUtils.clamp(1 - this.speedKmh / 240, 0.36, 1.0);
-    const targetSteer = allowDrive ? input.steer * this.spec.maxSteerAngle * speedFactor : 0;
-    const steerLerp = Math.min(1, dt * 11);
-    this.currentSteer = THREE.MathUtils.lerp(this.currentSteer, targetSteer, steerLerp);
-
-    this.controller.setWheelSteering(0, this.currentSteer);
-    this.controller.setWheelSteering(1, this.currentSteer);
+    // Speed-sensitive steering (Jolt SetDriverInput uses +right / -left, opposite of input.steer)
+    const speedFactor = THREE.MathUtils.clamp(1 - this.speedKmh / 245, 0.34, 1.0);
+    const targetSteer = allowDrive ? input.steer * speedFactor : 0;
+    this.currentSteer = THREE.MathUtils.lerp(this.currentSteer, targetSteer, Math.min(1, dt * 11));
 
     const wantsBoost = allowDrive && input.boost && this.boost > 1 && input.throttle > 0.1;
     if (wantsBoost && !this.wasBoosting) {
@@ -734,107 +866,99 @@ export class PlayerVehicle {
     // Smooth ignition burst spike & quick fade-out envelope on release
     this.nitroBurst = Math.max(0, this.nitroBurst - dt * 4.8);
     const targetVisual = wantsBoost ? 1.0 + this.nitroBurst * 0.48 : 0.0;
-    const rampSpeed = wantsBoost ? 18.0 : 8.5; // Fast ignition burst, quick smooth fade on release
+    const rampSpeed = wantsBoost ? 18.0 : 8.5;
     this.nitroVisual = THREE.MathUtils.lerp(this.nitroVisual, targetVisual, Math.min(1, dt * rampSpeed));
     if (!wantsBoost && this.nitroVisual < 0.01) this.nitroVisual = 0;
 
     const maxSpeed = this.isBoosting ? this.spec.maxSpeedKmh * 1.24 : this.spec.maxSpeedKmh;
-    let engineForce = 0;
-    let brakeForce = 0;
+    let forwardInput = 0;
+    let brakeInput = 0;
+    const handbrakeInput = allowDrive && input.handbrake ? 1 : 0;
 
     if (!allowDrive) {
-      brakeForce = 120;
+      brakeInput = 1.0;
     } else if (input.throttle > 0.05) {
       if (this.forwardSpeedMs < -1.5) {
-        brakeForce = this.spec.brakeForce;
+        brakeInput = 1.0;
       } else if (this.speedKmh < maxSpeed) {
-        const boostBonus = this.isBoosting ? this.spec.boostForce : 0;
-        engineForce = (this.spec.engineForce + boostBonus) * input.throttle;
+        forwardInput = input.throttle;
       }
     } else if (input.brake > 0.05) {
       if (this.forwardSpeedMs > 1.5) {
-        brakeForce = this.spec.brakeForce * input.brake;
+        brakeInput = input.brake;
       } else if (this.speedKmh < 55) {
-        engineForce = -this.spec.engineForce * 0.58 * input.brake;
+        forwardInput = -input.brake * 0.65;
       }
     } else {
-      brakeForce = 8;
+      brakeInput = 0.06;
     }
 
-    const frontForce = engineForce * 0.45;
-    const rearForce = engineForce * 0.55;
+    bi.ActivateBody(this.bodyId);
+    // Jolt convention: +inRight turns right, so pass -this.currentSteer (+1 left -> -1 right)
+    this.controller.SetDriverInput(forwardInput, -this.currentSteer, brakeInput, handbrakeInput);
 
-    this.controller.setWheelEngineForce(0, frontForce);
-    this.controller.setWheelEngineForce(1, frontForce);
-    this.controller.setWheelEngineForce(2, rearForce);
-    this.controller.setWheelEngineForce(3, rearForce);
-
-    const driftingInput = allowDrive && input.handbrake && this.speedKmh > 28;
-    const rearFriction = driftingInput ? 0.82 : this.spec.frictionSlip;
-    this.controller.setWheelFrictionSlip(2, rearFriction);
-    this.controller.setWheelFrictionSlip(3, rearFriction);
-
-    const rearBrake = driftingInput ? this.spec.brakeForce * 0.65 : brakeForce;
-    this.controller.setWheelBrake(0, brakeForce);
-    this.controller.setWheelBrake(1, brakeForce);
-    this.controller.setWheelBrake(2, rearBrake);
-    this.controller.setWheelBrake(3, rearBrake);
-
-    if (this.isBoosting && this.groundedWheels >= 2) {
-      const f = forwardVec.clone().multiplyScalar(this.spec.boostForce * 1.15 * dt);
-      this.chassisBody.applyImpulse({ x: f.x, y: 0, z: f.z }, true);
+    // Extra desert rally nitro thrust impulse along forward vector
+    if (this.isBoosting && this.groundedWheels >= 2 && this.speedKmh < maxSpeed) {
+      const thrust = this.spec.boostForce * 1.35 * dt;
+      const imp = new j.Vec3(forwardVec.x * thrust, 0, forwardVec.z * thrust);
+      bi.AddImpulse(this.bodyId, imp);
+      j.destroy(imp);
     }
 
     // Soft sandy shoulder resistance slows off-road cutting smoothly
     if (sandDrag > 0 && this.groundedWheels >= 2) {
       const dragFactor = Math.max(0, 1 - sandDrag * dt);
-      this.chassisBody.setLinvel(
-        { x: linvel.x * dragFactor, y: linvel.y, z: linvel.z * dragFactor },
-        true
-      );
+      const slowed = new j.Vec3(velVec.x * dragFactor, velVec.y, velVec.z * dragFactor);
+      bi.SetLinearVelocity(this.bodyId, slowed);
+      j.destroy(slowed);
     }
 
+    // High-speed aerodynamic downforce keeps tires planted over dune crests
     if (this.speedKmh > 45 && this.groundedWheels >= 2) {
-      const downforce = -this.spec.mass * 0.06 * (this.speedKmh / 100) * dt;
-      this.chassisBody.applyImpulse({ x: 0, y: downforce, z: 0 }, true);
+      const downforce = -this.spec.mass * 0.065 * (this.speedKmh / 100) * dt;
+      const df = new j.Vec3(0, downforce, 0);
+      bi.AddImpulse(this.bodyId, df);
+      j.destroy(df);
     }
 
-    if (upVec.y < 0.72) {
+    // Gentle self-righting assist if car tilts beyond ~42 degrees
+    if (upVec.y < 0.74) {
       const worldUp = new THREE.Vector3(0, 1, 0);
       const axis = new THREE.Vector3().crossVectors(upVec, worldUp);
       const strength = this.spec.mass * 3.8 * dt;
-      this.chassisBody.applyTorqueImpulse({ x: axis.x * strength, y: axis.y * strength, z: axis.z * strength }, true);
+      const torque = new j.Vec3(axis.x * strength, axis.y * strength, axis.z * strength);
+      bi.AddAngularImpulse(this.bodyId, torque);
+      j.destroy(torque);
     }
 
-    // Prevent car-to-car collisions from launching or flipping the player vehicle
-    const postVel = this.chassisBody.linvel();
-    if (postVel.y > 5.5) {
-      this.chassisBody.setLinvel({ x: postVel.x, y: 5.5, z: postVel.z }, true);
+    // Prevent extreme high-speed car-to-car impacts from launching or flipping the player
+    const postVel = this.body.GetLinearVelocity();
+    if (postVel.GetY() > 5.5) {
+      const clampedV = new j.Vec3(postVel.GetX(), 5.5, postVel.GetZ());
+      bi.SetLinearVelocity(this.bodyId, clampedV);
+      j.destroy(clampedV);
     }
-    const postAng = this.chassisBody.angvel();
-    const maxPitchRoll = 1.6;
-    if (Math.abs(postAng.x) > maxPitchRoll || Math.abs(postAng.z) > maxPitchRoll) {
-      this.chassisBody.setAngvel(
-        {
-          x: THREE.MathUtils.clamp(postAng.x, -maxPitchRoll, maxPitchRoll),
-          y: THREE.MathUtils.clamp(postAng.y, -3.2, 3.2),
-          z: THREE.MathUtils.clamp(postAng.z, -maxPitchRoll, maxPitchRoll),
-        },
-        true
+    const postAng = this.body.GetAngularVelocity();
+    const maxPitchRoll = 1.65;
+    if (Math.abs(postAng.GetX()) > maxPitchRoll || Math.abs(postAng.GetZ()) > maxPitchRoll) {
+      const clampedA = new j.Vec3(
+        THREE.MathUtils.clamp(postAng.GetX(), -maxPitchRoll, maxPitchRoll),
+        THREE.MathUtils.clamp(postAng.GetY(), -3.2, 3.2),
+        THREE.MathUtils.clamp(postAng.GetZ(), -maxPitchRoll, maxPitchRoll)
       );
+      bi.SetAngularVelocity(this.bodyId, clampedA);
+      j.destroy(clampedA);
     }
 
-    this.controller.updateVehicle(dt);
-
+    // Grounded wheel count & genuine drift state
     let grounded = 0;
     for (let i = 0; i < 4; i++) {
-      if (this.controller.wheelIsInContact(i)) grounded++;
+      if (this.constraint.GetWheel(i).HasContact()) grounded++;
     }
     this.groundedWheels = grounded;
     const absLat = Math.abs(this.lateralSpeedMs);
     const absFwd = Math.abs(this.forwardSpeedMs);
     const slipRatio = absLat / Math.max(1, absFwd);
-    // Only count as drifting when genuinely moving forward (> 30 km/h) AND sliding sideways
     this.isDrifting =
       allowDrive &&
       grounded >= 2 &&
@@ -842,23 +966,20 @@ export class PlayerVehicle {
       absLat > 3.4 &&
       slipRatio > 0.18;
 
-    if (this.forwardSpeedMs < -1.0) {
-      this.gear = -1;
-      this.rpm = THREE.MathUtils.clamp(0.2 + this.speedKmh / 65, 0.2, 0.92);
-    } else {
-      const gearSpeeds = [0, 42, 78, 114, 150, 185, 250];
-      let g = 1;
-      for (let i = 1; i <= 6; i++) {
-        if (this.speedKmh >= gearSpeeds[i - 1]) g = i;
-      }
-      this.gear = g;
-      const low = gearSpeeds[g - 1] * 0.72;
-      const high = gearSpeeds[g];
-      const baseRpm = THREE.MathUtils.clamp((this.speedKmh - low) / Math.max(10, high - low), 0.14, 0.98);
-      const throttleBlip = allowDrive && input.throttle > 0.1 ? 0.08 : 0;
-      this.rpm = THREE.MathUtils.lerp(this.rpm, Math.min(1, baseRpm + throttleBlip), Math.min(1, dt * 10));
-    }
+    // Live RPM & gear directly from Jolt's simulated engine & 6-speed transmission!
+    const engine = this.controller.GetEngine();
+    const transmission = this.controller.GetTransmission();
+    const rawRpm = engine.GetCurrentRPM();
+    const normRpm = THREE.MathUtils.clamp(
+      (rawRpm - engine.mMinRPM) / Math.max(100, engine.mMaxRPM - engine.mMinRPM),
+      0.12,
+      0.99
+    );
+    this.rpm = THREE.MathUtils.lerp(this.rpm, normRpm, Math.min(1, dt * 12));
+    const joltGear = transmission.GetCurrentGear();
+    this.gear = joltGear < 0 ? -1 : Math.max(1, joltGear);
 
+    // Update brake lights, procedural flickering nitro flames & warm car/ground glow
     this.meshBundle.brakeLights.emissiveIntensity = input.brake > 0.1 || input.handbrake ? 2.8 : 0.55;
     this.nitroTime += dt;
     const nv = this.nitroVisual;
@@ -889,18 +1010,19 @@ export class PlayerVehicle {
   }
 
   public syncVisuals(dt: number) {
-    const pos = this.chassisBody.translation();
-    const rot = this.chassisBody.rotation();
+    const pos = this.body.GetPosition();
+    const rot = this.body.GetRotation();
 
-    this.meshBundle.root.position.set(pos.x, pos.y, pos.z);
-    this.meshBundle.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+    this.meshBundle.root.position.set(pos.GetX(), pos.GetY(), pos.GetZ());
+    this.meshBundle.root.quaternion.set(rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW());
 
     let avgSusp = 0;
     for (let i = 0; i < 4; i++) {
       const wVis = this.meshBundle.wheels[i];
       const conn = this.wheelOffsets[i];
-      const suspLen = this.controller.wheelSuspensionLength(i) ?? this.spec.suspensionRestLength;
-      const steer = this.controller.wheelSteering(i) ?? 0;
+      const wheel = this.constraint.GetWheel(i);
+      const suspLen = wheel.GetSuspensionLength();
+      const steer = wheel.GetSteerAngle();
       avgSusp += suspLen;
 
       const wheelLocalPos = new THREE.Vector3(conn.x, conn.y - suspLen, conn.z);
@@ -925,13 +1047,15 @@ export class PlayerVehicle {
   }
 
   public getPosition(): THREE.Vector3 {
-    const p = this.chassisBody.translation();
-    return new THREE.Vector3(p.x, p.y, p.z);
+    const p = this.body.GetPosition();
+    return new THREE.Vector3(p.GetX(), p.GetY(), p.GetZ());
   }
 
   public getForwardVector(): THREE.Vector3 {
-    const r = this.chassisBody.rotation();
-    return new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+    const r = this.body.GetRotation();
+    return new THREE.Vector3(0, 0, 1).applyQuaternion(
+      new THREE.Quaternion(r.GetX(), r.GetY(), r.GetZ(), r.GetW())
+    );
   }
 
   public getHeading(): number {
@@ -941,37 +1065,50 @@ export class PlayerVehicle {
 
   /** Returns world-space positions of the twin exhaust pipe exits */
   public getExhaustWorldPositions(): THREE.Vector3[] {
-    const p = this.chassisBody.translation();
-    const r = this.chassisBody.rotation();
-    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
-    const origin = new THREE.Vector3(p.x, p.y, p.z);
+    const p = this.body.GetPosition();
+    const r = this.body.GetRotation();
+    const q = new THREE.Quaternion(r.GetX(), r.GetY(), r.GetZ(), r.GetW());
+    const origin = new THREE.Vector3(p.GetX(), p.GetY(), p.GetZ());
     return this.meshBundle.exhaustOffsets.map((off) => off.clone().applyQuaternion(q).add(origin));
   }
 
   /** Returns exact world-space ground contact point and grounded flag for wheel i (0..3) */
   public getWheelContactWorld(i: number): { grounded: boolean; pos: THREE.Vector3 } {
-    const grounded = this.controller.wheelIsInContact(i);
-    const p = this.chassisBody.translation();
-    const r = this.chassisBody.rotation();
-    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const wheel = this.constraint.GetWheel(i);
+    const grounded = wheel.HasContact();
+    if (grounded) {
+      const cp = wheel.GetContactPosition();
+      return { grounded: true, pos: new THREE.Vector3(cp.GetX(), cp.GetY(), cp.GetZ()) };
+    }
+    const p = this.body.GetPosition();
+    const r = this.body.GetRotation();
+    const q = new THREE.Quaternion(r.GetX(), r.GetY(), r.GetZ(), r.GetW());
     const conn = this.wheelOffsets[i];
-    const suspLen = this.controller.wheelSuspensionLength(i) ?? this.spec.suspensionRestLength;
+    const suspLen = wheel.GetSuspensionLength();
     const localContact = new THREE.Vector3(conn.x, conn.y - suspLen - this.spec.wheelRadius * 0.92, conn.z);
-    const worldPos = localContact.applyQuaternion(q).add(new THREE.Vector3(p.x, p.y, p.z));
-    return { grounded, pos: worldPos };
+    const worldPos = localContact.applyQuaternion(q).add(new THREE.Vector3(p.GetX(), p.GetY(), p.GetZ()));
+    return { grounded: false, pos: worldPos };
   }
 
-  public dispose(scene: THREE.Scene, world: RAPIER.World) {
+  public dispose(scene: THREE.Scene) {
     scene.remove(this.meshBundle.root);
     this.meshBundle.dispose();
-    world.removeVehicleController(this.controller);
-    world.removeRigidBody(this.chassisBody);
+    const j = this.world.jolt;
+    this.world.physicsSystem.RemoveStepListener(this.stepListener);
+    this.world.physicsSystem.RemoveConstraint(this.constraint);
+    j.destroy(this.stepListener);
+    j.destroy(this.constraint);
+    this.collisionTester.Release();
+    if (this.world.bodyInterface.IsAdded(this.bodyId)) {
+      this.world.bodyInterface.RemoveBody(this.bodyId);
+    }
+    this.world.bodyInterface.DestroyBody(this.bodyId);
   }
 }
 
 /**
- * Physics-backed Competitive AI Desert Rally Opponent:
- * Uses a real Rapier Dynamic RigidBody with CCD, mass, restitution, and yaw-only rotation
+ * Physics-backed Competitive AI Desert Rally Opponent powered by JoltPhysics:
+ * Uses a real Jolt Dynamic Body with LinearCast CCD, real mass, restitution, and yaw-only DOFs
  * so Player-vs-AI and AI-vs-AI collisions resolve naturally with momentum transfer,
  * small bounce, zero tunneling at nitro speed, and zero flipping/launching.
  */
@@ -980,7 +1117,8 @@ export class AIRacer {
   public name: string;
   public color: string;
   public spec: VehicleSpec;
-  public chassisBody: RAPIER.RigidBody;
+  public body: JoltTypes.Body;
+  public bodyId: JoltTypes.BodyID;
   public meshBundle: CarMeshBundle;
   public position = new THREE.Vector3();
   public heading = 0;
@@ -990,6 +1128,7 @@ export class AIRacer {
   public finished = false;
   public finishTimeMs: number | null = null;
 
+  private world: JoltPhysicsWorld;
   private laneOffset: number;
   private baseMaxSpeed: number;
   private wheelSpin = 0;
@@ -999,8 +1138,7 @@ export class AIRacer {
 
   constructor(
     scene: THREE.Scene,
-    rapier: typeof RAPIER,
-    world: RAPIER.World,
+    world: JoltPhysicsWorld,
     track: DesertTrack,
     id: string,
     name: string,
@@ -1012,6 +1150,7 @@ export class AIRacer {
     totalLaps: number,
     liveryTintHex?: string
   ) {
+    this.world = world;
     this.id = id;
     this.name = name;
     this.color = color;
@@ -1040,7 +1179,8 @@ export class AIRacer {
       updateSuspensionVisual(this.meshBundle.wheels[i].suspension, offsets[i], this.spec.suspensionRestLength);
     }
 
-    // Spawn real Rapier Dynamic RigidBody with CCD & yaw-only rotation (no flipping/launching!)
+    // Spawn real Jolt Dynamic Body with LinearCast CCD & yaw-only rotation (no flipping/launching!)
+    const j = world.jolt;
     const wrappedT = ((startT % 1) + 1) % 1;
     const pt = this.track.curve.getPointAt(wrappedT);
     const tan = this.track.curve.getTangentAt(wrappedT).normalize();
@@ -1051,26 +1191,44 @@ export class AIRacer {
     const yaw = Math.atan2(tan.x, tan.z);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
 
-    const bodyDesc = rapier.RigidBodyDesc.dynamic()
-      .setTranslation(spawnPos.x, spawnPos.y, spawnPos.z)
-      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-      .setLinearDamping(0.35)
-      .setAngularDamping(3.5)
-      .setCcdEnabled(true)
-      .enabledRotations(false, true, false)
-      .setCanSleep(false);
-
-    this.chassisBody = world.createRigidBody(bodyDesc);
-
     const halfW = isTruck ? 1.02 : 0.94;
     const halfH = 0.45;
     const halfL = isTruck ? 2.22 : 2.06;
-    const colDesc = rapier.ColliderDesc.cuboid(halfW, halfH, halfL)
-      .setTranslation(0, 0.34, 0)
-      .setMass(this.spec.mass)
-      .setFriction(0.28)
-      .setRestitution(0.26);
-    world.createCollider(colDesc, this.chassisBody);
+    const halfExt = new j.Vec3(halfW, halfH, halfL);
+    const shape = new j.BoxShape(halfExt, 0.05);
+    const jPos = new j.RVec3(spawnPos.x, spawnPos.y, spawnPos.z);
+    const jRot = new j.Quat(q.x, q.y, q.z, q.w);
+
+    const bodySettings = new j.BodyCreationSettings(
+      shape,
+      jPos,
+      jRot,
+      j.EMotionType_Dynamic,
+      LAYER_MOVING
+    );
+    bodySettings.mOverrideMassProperties = j.EOverrideMassProperties_CalculateInertia;
+    bodySettings.mMassPropertiesOverride.mMass = this.spec.mass;
+    bodySettings.mLinearDamping = 0.35;
+    bodySettings.mAngularDamping = 3.5;
+    bodySettings.mFriction = 0.28;
+    bodySettings.mRestitution = 0.26;
+    bodySettings.mMotionQuality = j.EMotionQuality_LinearCast;
+    bodySettings.mEnhancedInternalEdgeRemoval = true;
+    bodySettings.mAllowSleeping = false;
+    bodySettings.mAllowedDOFs =
+      j.EAllowedDOFs_TranslationX |
+      j.EAllowedDOFs_TranslationY |
+      j.EAllowedDOFs_TranslationZ |
+      j.EAllowedDOFs_RotationY;
+
+    this.body = world.bodyInterface.CreateBody(bodySettings);
+    this.bodyId = this.body.GetID();
+    world.bodyInterface.AddBody(this.bodyId, j.EActivation_Activate);
+
+    j.destroy(bodySettings);
+    j.destroy(jPos);
+    j.destroy(jRot);
+    j.destroy(halfExt);
 
     this.position.copy(spawnPos);
     this.heading = yaw;
@@ -1087,18 +1245,26 @@ export class AIRacer {
 
   /** Applies physics-based steering & drive forces (never teleports position!) before world.step() */
   public stepPhysics(dt: number, allowDrive: boolean, playerProgress: number, raceTimeMs: number) {
-    const pos = this.chassisBody.translation();
-    this.position.set(pos.x, pos.y, pos.z);
+    const j = this.world.jolt;
+    const bi = this.world.bodyInterface;
+
+    const pos = this.body.GetPosition();
+    this.position.set(pos.GetX(), pos.GetY(), pos.GetZ());
 
     // Clamp vertical bounce so high-speed car-to-car impacts never launch AI into the air
-    const curVel = this.chassisBody.linvel();
-    const groundY = this.track.sampleGroundHeight(pos.x, pos.z) + 0.58;
-    const heightErr = groundY - pos.y;
+    const curVel = this.body.GetLinearVelocity();
+    const curVx = curVel.GetX();
+    const curVz = curVel.GetZ();
+    const groundY = this.track.sampleGroundHeight(this.position.x, this.position.z) + 0.58;
+    const heightErr = groundY - this.position.y;
     const clampedVy = THREE.MathUtils.clamp(heightErr * 9.0, -6.0, 3.5);
 
     if (!allowDrive) {
-      this.chassisBody.setLinvel({ x: curVel.x * 0.8, y: clampedVy, z: curVel.z * 0.8 }, true);
-      this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      const stopV = new j.Vec3(curVx * 0.8, clampedVy, curVz * 0.8);
+      const zeroA = new j.Vec3(0, 0, 0);
+      bi.SetLinearAndAngularVelocity(this.bodyId, stopV, zeroA);
+      j.destroy(stopV);
+      j.destroy(zeroA);
       this.speedMs = 0;
       return;
     }
@@ -1137,51 +1303,62 @@ export class AIRacer {
       (this.baseMaxSpeed + rubberBand) * (1 - turnSharpness * 1.4)
     );
 
-    const toTarget = new THREE.Vector3(targetPt.x - pos.x, 0, targetPt.z - pos.z);
+    const toTarget = new THREE.Vector3(targetPt.x - this.position.x, 0, targetPt.z - this.position.z);
     const distToTarget = Math.max(0.01, toTarget.length());
     toTarget.divideScalar(distToTarget);
 
-    // Smoothly steer horizontal velocity via force-like acceleration (preserving Rapier collision impulses!)
+    // Smoothly steer horizontal velocity via force-like acceleration (preserving Jolt collision impulses!)
     const desiredVx = toTarget.x * targetSpeed;
     const desiredVz = toTarget.z * targetSpeed;
     const blend = Math.min(1, dt * 3.2);
-    const nextVx = THREE.MathUtils.lerp(curVel.x, desiredVx, blend);
-    const nextVz = THREE.MathUtils.lerp(curVel.z, desiredVz, blend);
-    this.chassisBody.setLinvel({ x: nextVx, y: clampedVy, z: nextVz }, true);
+    const nextVx = THREE.MathUtils.lerp(curVx, desiredVx, blend);
+    const nextVz = THREE.MathUtils.lerp(curVz, desiredVz, blend);
 
     // Align AI yaw smoothly toward travel direction via angular velocity
-    const rot = this.chassisBody.rotation();
-    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w));
+    const rot = this.body.GetRotation();
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(
+      new THREE.Quaternion(rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW())
+    );
     const curYaw = Math.atan2(fwd.x, fwd.z);
     const desiredYaw = Math.atan2(toTarget.x, toTarget.z);
     let yawErr = desiredYaw - curYaw;
     while (yawErr > Math.PI) yawErr -= Math.PI * 2;
     while (yawErr < -Math.PI) yawErr += Math.PI * 2;
-    this.chassisBody.setAngvel({ x: 0, y: THREE.MathUtils.clamp(yawErr * 5.5, -3.5, 3.5), z: 0 }, true);
+
+    const nextV = new j.Vec3(nextVx, clampedVy, nextVz);
+    const nextA = new j.Vec3(0, THREE.MathUtils.clamp(yawErr * 5.5, -3.5, 3.5), 0);
+    bi.ActivateBody(this.bodyId);
+    bi.SetLinearAndAngularVelocity(this.bodyId, nextV, nextA);
+    j.destroy(nextV);
+    j.destroy(nextA);
 
     this.speedMs = Math.hypot(nextVx, nextVz);
     this.heading = curYaw;
   }
 
   public syncVisuals(dt: number, steerHint?: number) {
-    const pos = this.chassisBody.translation();
-    const rot = this.chassisBody.rotation();
-    this.position.set(pos.x, pos.y, pos.z);
+    const pos = this.body.GetPosition();
+    const rot = this.body.GetRotation();
+    this.position.set(pos.GetX(), pos.GetY(), pos.GetZ());
 
-    this.meshBundle.root.position.set(pos.x, pos.y, pos.z);
-    this.meshBundle.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+    this.meshBundle.root.position.set(this.position.x, this.position.y, this.position.z);
+    this.meshBundle.root.quaternion.set(rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW());
 
     this.wheelSpin += (this.speedMs / 0.46) * dt;
-    const steer = steerHint ?? THREE.MathUtils.clamp(this.chassisBody.angvel().y * 0.14, -0.35, 0.35);
+    const angY = this.body.GetAngularVelocity().GetY();
+    const steer = steerHint ?? THREE.MathUtils.clamp(angY * 0.14, -0.35, 0.35);
     for (let i = 0; i < 4; i++) {
       this.meshBundle.wheels[i].spinGroup.rotation.x = this.wheelSpin;
       if (i < 2) this.meshBundle.wheels[i].pivot.rotation.y = steer;
     }
   }
 
-  public dispose(scene: THREE.Scene, world: RAPIER.World) {
+  public dispose(scene: THREE.Scene) {
     scene.remove(this.meshBundle.root);
     this.meshBundle.dispose();
-    world.removeRigidBody(this.chassisBody);
+    if (this.world.bodyInterface.IsAdded(this.bodyId)) {
+      this.world.bodyInterface.RemoveBody(this.bodyId);
+    }
+    this.world.bodyInterface.DestroyBody(this.bodyId);
   }
 }
