@@ -620,15 +620,18 @@ export class DesertRacingEngine {
     const allowDrive = this.phase === 'racing';
     const input = this.readInput();
 
-    // Compute sandy shoulder drag (allowed shoulder slows the car; deep sand slows more)
+    // Compute sandy shoulder drag from single tunable TRACK_LIMITS_CONFIG:
+    // Allowed shoulder (~1.5 car widths, wider on sharp corners) has only a slight slowdown & no warning;
+    // beyond that triggers stronger off-track sand drag + countdown reset.
     const prePos = this.player.getPosition();
     const preClosest = this.track.getClosestTrackT(prePos);
-    const roadHalf = this.track.roadWidth * 0.5;
+    const { roadHalfWidth, offTrackRadius } = preClosest.limits;
+    const limitsCfg = this.track.limitsConfig;
     const sandDrag =
-      allowDrive && preClosest.distance > roadHalf
-        ? preClosest.distance > roadHalf + 8
-          ? 1.55
-          : 0.72
+      allowDrive && preClosest.distance > roadHalfWidth
+        ? preClosest.distance > offTrackRadius
+          ? limitsCfg.offTrackDrag
+          : limitsCfg.shoulderDrag
         : 0;
 
     // Fixed-timestep Rapier physics loop (Player + Physics-backed AI cars collide natively in Rapier!)
@@ -720,19 +723,21 @@ export class DesertRacingEngine {
         speedRumble + boostRumble
       );
 
-      // Track limits: record last safe on-track position; sandy shoulder slows; >18m off shoulder triggers 3s reset
-      const offTrackLimit = this.track.roadWidth * 0.5 + 18;
-      this.onShoulder = closest.distance > this.track.roadWidth * 0.5 && closest.distance <= offTrackLimit;
+      // Track limits driven by TRACK_LIMITS_CONFIG:
+      // - Up to offTrackRadius (road edge + ~1.5 car widths, wider on sharp corners): slight slowdown only, no warning/reset
+      // - Beyond offTrackRadius: "Off track" warning + countdown reset to last valid track position
+      const { roadHalfWidth: curRoadHalf, offTrackRadius: curOffTrackLimit } = closest.limits;
+      this.onShoulder = closest.distance > curRoadHalf && closest.distance <= curOffTrackLimit;
 
-      if (closest.distance <= this.track.roadWidth * 0.5 + 4) {
+      if (closest.distance <= curOffTrackLimit) {
         this.lastValidTrackPos.copy(closest.point);
         this.lastValidTrackTan.copy(closest.tangent);
       }
 
-      if (closest.distance > offTrackLimit) {
+      if (closest.distance > curOffTrackLimit) {
         if (!this.offTrack) {
           this.offTrack = true;
-          this.offTrackTimer = 3.0;
+          this.offTrackTimer = limitsCfg.offTrackResetSeconds;
         } else {
           this.offTrackTimer -= dt;
           if (this.offTrackTimer <= 0) {
