@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   createBoostPadTexture,
@@ -465,17 +466,44 @@ export function buildDesertTrack(
     [95, -20, 26, 26],
     [72, 65, 22, 22],
   ];
-  for (const [mx, mz, radius, height] of mesaPositions) {
-    const my = sampleGroundHeight(mx, mz);
+  // Automatic track-clearance helper: guarantees road + sandy shoulder + 1 car-width margin (20m) + object radius
+  const minTrackCorridor = roadWidth * 0.5 + 8.0 + 3.5; // 8.5m road + 8m shoulder + 3.5m car-width margin = 20m
+  const pushClearOfTrack = (x: number, z: number, objRadius: number): { x: number; z: number } => {
+    let cx = x;
+    let cz = z;
+    const reqDist = minTrackCorridor + objRadius;
+    for (let iter = 0; iter < 5; iter++) {
+      const { sample, dist } = getClosestSample(cx, cz);
+      if (dist >= reqDist) break;
+      const dx = cx - sample.point.x;
+      const dz = cz - sample.point.z;
+      const len = Math.max(0.001, Math.hypot(dx, dz));
+      const push = reqDist - dist + 1.5;
+      cx += (dx / len) * push;
+      cz += (dz / len) * push;
+    }
+    return { x: cx, z: cz };
+  };
+
+  for (const [rawMx, rawMz, radius, height] of mesaPositions) {
+    // Collider matches visible displaced talus overhang (radius * 1.08)
+    const mesaColRadius = radius * 1.08;
+    const safe = pushClearOfTrack(rawMx, rawMz, mesaColRadius);
+    const my = sampleGroundHeight(safe.x, safe.z);
     const mesa = createMesa(radius, height, rockMat, seededRand);
-    mesa.position.set(mx, my - 2.5, mz);
+    mesa.position.set(safe.x, my - 2.5, safe.z);
     scene.add(mesa);
-    // Solid cylinder collider matching mesa cliff base
-    addCylinderCollider(mx, my + height * 0.4, mz, height * 0.48, radius * 0.92, 'mesa');
+    addCylinderCollider(safe.x, my + height * 0.4, safe.z, height * 0.48, mesaColRadius, 'mesa');
   }
 
-  // 7. Lightweight Desert Oasis + Solid Palm Trunk Colliders
-  const palmPositions = buildDesertOasis(scene, 148, 62, sampleGroundHeight(148, 62));
+  // 7. Lightweight Desert Oasis + Solid Palm Trunk Colliders (verified clear of road & shoulder)
+  const safeOasis = pushClearOfTrack(148, 62, 18.5);
+  const palmPositions = buildDesertOasis(
+    scene,
+    safeOasis.x,
+    safeOasis.z,
+    sampleGroundHeight(safeOasis.x, safeOasis.z)
+  );
   for (const p of palmPositions) {
     addCylinderCollider(p.x, p.y + 4.5, p.z, 4.5, 0.46, 'palm');
   }
@@ -484,7 +512,7 @@ export function buildDesertTrack(
   buildRoadsideDetails(scene, curve, roadWidth);
   buildCornerChevrons(scene, curve, roadWidth, boulderMat, addBoxCollider);
 
-  // Saguaro Cacti, Desert Sagebrush Shrubs & Sculpted PBR Sandstone Boulders — ALL INSTANCED (~6 draw calls total!)
+  // Saguaro Cacti, Desert Sagebrush Shrubs & Smooth PBR Sandstone Boulders — ALL INSTANCED (~6 draw calls total!)
   const cactusMat = new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 });
   const shrubMat = new THREE.MeshStandardMaterial({ color: '#6b7042', roughness: 0.88 });
   const dryShrubMat = new THREE.MeshStandardMaterial({ color: '#8a764c', roughness: 0.92 });
@@ -499,11 +527,11 @@ export function buildDesertTrack(
     const rx = centerX + (seededRand() - 0.5) * 520;
     const rz = centerZ + (seededRand() - 0.5) * 480;
     const { dist } = getClosestSample(rx, rz);
-    if (dist < roadWidth * 0.82 + 4.5) continue;
 
-    const ry = sampleGroundHeight(rx, rz);
     const roll = seededRand();
     if (roll < 0.34) {
+      if (dist < minTrackCorridor + 1.2) continue;
+      const ry = sampleGroundHeight(rx, rz);
       const s = 0.8 + seededRand() * 0.85;
       dummy.position.set(rx, ry - 0.15, rz);
       dummy.rotation.set(0, seededRand() * Math.PI * 2, 0);
@@ -511,6 +539,8 @@ export function buildDesertTrack(
       dummy.updateMatrix();
       cactusMatrices.push(dummy.matrix.clone());
     } else if (roll < 0.72) {
+      if (dist < minTrackCorridor + 1.4) continue;
+      const ry = sampleGroundHeight(rx, rz);
       const s = 0.8 + seededRand() * 1.1;
       dummy.position.set(rx, ry + 0.15 * s, rz);
       dummy.rotation.set(0, seededRand() * Math.PI * 2, 0);
@@ -522,20 +552,25 @@ export function buildDesertTrack(
         dryShrubMatrices.push(dummy.matrix.clone());
       }
     } else {
-      const s = 1.1 + seededRand() * 3.4;
-      const sx = s * (1.15 + seededRand() * 0.3);
-      const sy = s * (0.55 + seededRand() * 0.35);
+      const s = 1.1 + seededRand() * 3.2;
+      const sx = s * (1.15 + seededRand() * 0.28);
+      const sy = s * (0.58 + seededRand() * 0.32);
       const sz = s * (0.95 + seededRand() * 0.25);
-      dummy.position.set(rx, ry + s * 0.16, rz);
-      dummy.rotation.set(seededRand() * 0.5, seededRand() * Math.PI * 2, seededRand() * 0.5);
+      // Match collider radius to visible displaced rock silhouette (including overhangs)
+      const visualRadius = Math.max(sx, sz) * 1.08;
+      // Strict automatic track-clearance check: never allow any boulder onto road, shoulder, or car margin
+      if (dist < minTrackCorridor + visualRadius) continue;
+
+      const ry = sampleGroundHeight(rx, rz);
+      dummy.position.set(rx, ry + sy * 0.22, rz);
+      dummy.rotation.set(seededRand() * 0.35, seededRand() * Math.PI * 2, seededRand() * 0.35);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       boulderMatrices.push(dummy.matrix.clone());
 
-      // Solid sphere collider for medium/large boulders (small pebbles < 1.5 stay non-solid)
+      // Solid collider for medium/large boulders (small pebbles < 1.5 stay non-solid)
       if (s >= 1.5) {
-        const colRadius = Math.max(sx, sz) * 0.72;
-        addBallCollider(rx, ry + sy * 0.45, rz, colRadius);
+        addCylinderCollider(rx, ry + sy * 0.55, rz, sy * 0.78, visualRadius * 0.94, 'rock');
       }
     }
   }
@@ -583,9 +618,8 @@ export function buildDesertTrack(
   addInstancedGroup(shrubGeo, shrubMat, greenShrubMatrices, false);
   addInstancedGroup(shrubGeo, dryShrubMat, dryShrubMatrices, false);
 
-  // Instanced Sculpted PBR Sandstone Boulders (1 draw call total!)
-  const boulderGeo = new THREE.IcosahedronGeometry(1.0, 1);
-  displaceRockGeometry(boulderGeo, 0.28, 404);
+  // Instanced Smooth PBR Sandstone Boulders (1 draw call, welded smooth normals for organic non-faceted look!)
+  const boulderGeo = createSmoothRockGeometry(1.0, 2, 0.22, 404);
   addInstancedGroup(boulderGeo, boulderMat, boulderMatrices, true);
 
   const minimapPoints: MinimapPoint[] = [];
@@ -816,8 +850,7 @@ function buildCanyonArch(
 
     // Thicker weathered bases, sculpted tapering rock keystone at top
     const thickness = 3.2 + Math.pow(Math.abs(frac - 0.5) * 2, 1.4) * 3.1;
-    const segGeo = new THREE.IcosahedronGeometry(thickness, 1);
-    displaceRockGeometry(segGeo, 0.22, i * 17 + 3);
+    const segGeo = createSmoothRockGeometry(thickness, 2, 0.18, i * 17 + 3);
     const seg = new THREE.Mesh(segGeo, mat);
     seg.position.set(ax, Math.max(2.2, ay), 0);
     seg.scale.set(1.15, 0.95, 1.35);
@@ -840,25 +873,22 @@ function createMesa(
 ): THREE.Group {
   const g = new THREE.Group();
 
-  // Tier 1: Wide talus rock base
-  const baseGeo = new THREE.CylinderGeometry(radius * 0.72, radius * 1.08, height * 0.45, 14, 4);
-  displaceRockGeometry(baseGeo, 0.14, Math.floor(rand() * 1000));
+  // Tier 1: Wide talus rock base (smooth welded normals)
+  const baseGeo = displaceSmoothCylinder(radius * 0.72, radius * 1.08, height * 0.45, 20, 4, 0.11, Math.floor(rand() * 1000));
   const base = new THREE.Mesh(baseGeo, mat);
   base.position.y = height * 0.225;
   base.castShadow = true;
   base.receiveShadow = true;
 
   // Tier 2: Steep stratified sandstone middle cliff
-  const midGeo = new THREE.CylinderGeometry(radius * 0.58, radius * 0.74, height * 0.35, 14, 4);
-  displaceRockGeometry(midGeo, 0.12, Math.floor(rand() * 1000) + 77);
+  const midGeo = displaceSmoothCylinder(radius * 0.58, radius * 0.74, height * 0.35, 20, 4, 0.1, Math.floor(rand() * 1000) + 77);
   const mid = new THREE.Mesh(midGeo, mat);
   mid.position.y = height * 0.6;
   mid.castShadow = true;
   mid.receiveShadow = true;
 
   // Tier 3: Flat weathered tabletop cap
-  const topGeo = new THREE.CylinderGeometry(radius * 0.52, radius * 0.59, height * 0.22, 12, 2);
-  displaceRockGeometry(topGeo, 0.09, Math.floor(rand() * 1000) + 193);
+  const topGeo = displaceSmoothCylinder(radius * 0.52, radius * 0.59, height * 0.22, 18, 2, 0.08, Math.floor(rand() * 1000) + 193);
   const top = new THREE.Mesh(topGeo, mat);
   top.position.y = height * 0.87;
   top.castShadow = true;
@@ -898,6 +928,37 @@ function createDesertShrub(mat: THREE.Material, scale: number, rand: () => numbe
   }
   g.scale.setScalar(scale);
   return g;
+}
+
+/** Creates a smooth-shaded, vertex-welded organic boulder geometry (eliminates flat faceting at zero FPS cost) */
+function createSmoothRockGeometry(
+  radius: number,
+  detail: number,
+  amount: number,
+  seed: number
+): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(radius, detail);
+  // Delete normals before mergeVertices so shared corners weld cleanly for smooth Gouraud/Phong shading
+  raw.deleteAttribute('normal');
+  const merged = mergeVertices(raw, 1e-3);
+  raw.dispose();
+  displaceRockGeometry(merged, amount, seed);
+  return merged;
+}
+
+/** Creates a smooth-shaded displaced cylinder tier for sandstone mesas */
+function displaceSmoothCylinder(
+  rTop: number,
+  rBot: number,
+  h: number,
+  radSegs: number,
+  hSegs: number,
+  amount: number,
+  seed: number
+): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(rTop, rBot, h, radSegs, hSegs);
+  displaceRockGeometry(geo, amount, seed);
+  return geo;
 }
 
 /** Deterministic vertex displacement to turn geometric primitives into natural weathered rock */
@@ -1214,9 +1275,9 @@ function buildCornerChevrons(
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalL.x, postLocalL.y, 0)));
     postMats.push(baseMatrix.clone().multiply(new THREE.Matrix4().makeTranslation(postLocalR.x, postLocalR.y, 0)));
 
-    // Low weathered rock barrier berm on the outside of sharp turns (no invisible walls on straights)
+    // Low weathered rock barrier berm on the outside of sharp turns (clear of road + 1 car-width margin)
     if (Math.abs(crossY) >= 0.088) {
-      const barPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 1.35));
+      const barPos = pt.clone().addScaledVector(right, outsideSign * (roadWidth * 0.5 + 3.2));
       const yaw = Math.atan2(tanNow.x, tanNow.z);
       const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
       barrierMats.push(
