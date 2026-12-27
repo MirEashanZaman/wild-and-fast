@@ -963,6 +963,8 @@ export class DesertRacingEngine {
 
     if (e.code === 'KeyC' && (this.phase === 'racing' || this.phase === 'countdown')) {
       this.cycleCamera();
+    } else if (e.code === 'KeyB') {
+      this.track?.toggleDebugOverlay();
     } else if (e.code === 'KeyR' && this.phase === 'racing') {
       this.resetVehicleOnTrack();
     } else if (e.code === 'KeyM') {
