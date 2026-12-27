@@ -38,6 +38,26 @@ function getContactAOTexture(): THREE.CanvasTexture {
   return sharedContactAOTex;
 }
 
+/** Builds a realistic 3D helical coilover spring geometry (shared across all cars for 60 FPS) */
+let sharedHelixSpringGeo: THREE.TubeGeometry | null = null;
+function getHelixSpringGeometry(): THREE.TubeGeometry {
+  if (!sharedHelixSpringGeo) {
+    const pts: THREE.Vector3[] = [];
+    const turns = 5;
+    const steps = 48;
+    const radius = 0.072;
+    const height = 0.42;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const angle = t * turns * Math.PI * 2;
+      pts.push(new THREE.Vector3(Math.cos(angle) * radius, -t * height, Math.sin(angle) * radius));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    sharedHelixSpringGeo = new THREE.TubeGeometry(curve, 44, 0.016, 6, false);
+  }
+  return sharedHelixSpringGeo;
+}
+
 export interface VehicleInput {
   throttle: number; // 0..1
   brake: number;    // 0..1
@@ -213,14 +233,14 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
   const fallbackTireMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.9 });
   const fallbackRimMat = new THREE.MeshStandardMaterial({ color: '#d4d4d8', roughness: 0.25, metalness: 0.85 });
 
-  const trackHalf = isTruck ? 1.12 : 1.02;
-  const frontZ = isTruck ? 1.48 : 1.36;
-  const rearZ = isTruck ? -1.48 : -1.36;
+  const trackHalf = isTruck ? 1.06 : spec.id === 'mirage-gt' ? 0.96 : 1.01;
+  const frontZ = isTruck ? 1.56 : spec.id === 'mirage-gt' ? 1.4 : 1.48;
+  const rearZ = isTruck ? -1.32 : spec.id === 'mirage-gt' ? -1.18 : -1.25;
   const anchors = [
-    new THREE.Vector3(0.46, 0.34, frontZ),
-    new THREE.Vector3(-0.46, 0.34, frontZ),
-    new THREE.Vector3(0.46, 0.34, rearZ),
-    new THREE.Vector3(-0.46, 0.34, rearZ),
+    new THREE.Vector3(0.42, 0.34, frontZ),
+    new THREE.Vector3(-0.42, 0.34, frontZ),
+    new THREE.Vector3(0.42, 0.34, rearZ),
+    new THREE.Vector3(-0.42, 0.34, rearZ),
   ];
 
   for (let i = 0; i < 4; i++) {
@@ -246,16 +266,18 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
     pivot.add(spinGroup);
     root.add(pivot);
 
-    // Visible Suspension Assembly: Coilover shock strut + Upper & Lower A-arms
+    // Visible Suspension Assembly: Real 3D Helical Coilover Shock + Upper & Lower A-arms
     const strutPivot = new THREE.Group();
-    const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.65, 8), chromeMat);
+    const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.64, 8), chromeMat);
     pistonRod.position.y = -0.32;
-    const coilSpring = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.42, 10), springMat);
-    coilSpring.position.y = -0.26;
-    strutPivot.add(pistonRod, coilSpring);
+    const shockBody = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.24, 8), armMetalMat);
+    shockBody.position.y = -0.14;
+    const coilSpring = new THREE.Mesh(getHelixSpringGeometry(), springMat);
+    coilSpring.position.y = -0.06;
+    strutPivot.add(pistonRod, shockBody, coilSpring);
 
-    const lowerArm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.06, 0.14), armMetalMat);
-    const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.1), armMetalMat);
+    const lowerArm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.055, 0.14), armMetalMat);
+    const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.045, 0.1), armMetalMat);
 
     root.add(strutPivot, lowerArm, upperArm);
 
@@ -300,15 +322,15 @@ export function buildCarMesh(spec: VehicleSpec, overrideGlbUrl?: string): CarMes
                 new THREE.MeshPhysicalMaterial({
                   map: srcMat.map,
                   color: srcMat.color,
-                  roughness: 0.22,
-                  metalness: 0.24,
-                  clearcoat: 0.92,
-                  clearcoatRoughness: 0.11,
-                  envMapIntensity: 1.45,
+                  roughness: 0.2,
+                  metalness: 0.26,
+                  clearcoat: 1.0,
+                  clearcoatRoughness: 0.08,
+                  envMapIntensity: 1.55,
                 }),
                 '#ffe2ad',
                 3.5,
-                0.45
+                0.42
               );
             }
           }
@@ -462,9 +484,10 @@ export class PlayerVehicle {
     this.controller = world.createVehicleController(this.chassisBody);
     this.controller.indexUpAxis = 1;
 
-    const trackHalf = this.spec.id === 'baja-titan' ? 1.12 : 1.02;
-    const frontZ = this.spec.id === 'baja-titan' ? 1.48 : 1.36;
-    const rearZ = this.spec.id === 'baja-titan' ? -1.48 : -1.36;
+    const isTruck = this.spec.id === 'baja-titan';
+    const trackHalf = isTruck ? 1.06 : this.spec.id === 'mirage-gt' ? 0.96 : 1.01;
+    const frontZ = isTruck ? 1.56 : this.spec.id === 'mirage-gt' ? 1.4 : 1.48;
+    const rearZ = isTruck ? -1.32 : this.spec.id === 'mirage-gt' ? -1.18 : -1.25;
     const attachY = 0.24;
 
     this.wheelOffsets = [
@@ -760,9 +783,10 @@ export class AIRacer {
     this.meshBundle = buildCarMesh(spec, AI_GLB_URLS[id] ?? GLB_URLS[vehicleId]);
     scene.add(this.meshBundle.root);
 
-    const trackHalf = vehicleId === 'baja-titan' ? 1.12 : 1.02;
-    const frontZ = vehicleId === 'baja-titan' ? 1.48 : 1.36;
-    const rearZ = vehicleId === 'baja-titan' ? -1.48 : -1.36;
+    const isTruck = vehicleId === 'baja-titan';
+    const trackHalf = isTruck ? 1.06 : vehicleId === 'mirage-gt' ? 0.96 : 1.01;
+    const frontZ = isTruck ? 1.56 : vehicleId === 'mirage-gt' ? 1.4 : 1.48;
+    const rearZ = isTruck ? -1.32 : vehicleId === 'mirage-gt' ? -1.18 : -1.25;
     const offsets = [
       new THREE.Vector3(trackHalf, -0.16, frontZ),
       new THREE.Vector3(-trackHalf, -0.16, frontZ),
