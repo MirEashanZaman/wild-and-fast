@@ -202,17 +202,21 @@ export function buildDesertTrack(
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadPBR.map,
     normalMap: roadPBR.normalMap,
-    normalScale: new THREE.Vector2(1.25, 1.25),
+    normalScale: new THREE.Vector2(1.35, 1.35),
     roughnessMap: roadPBR.roughnessMap,
     roughness: 1.0,
     aoMap: roadPBR.aoMap,
-    aoMapIntensity: 0.78,
-    metalness: 0.03,
+    aoMapIntensity: 0.82,
+    metalness: 0.02,
+    transparent: true,
+    depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
+  roadMesh.renderOrder = 0;
   scene.add(roadMesh);
 
   // 3. Start / Finish Gantry Arch (Emissive accent bar triggers Bloom!)
