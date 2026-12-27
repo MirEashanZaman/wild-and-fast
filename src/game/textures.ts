@@ -1,0 +1,475 @@
+import * as THREE from 'three';
+
+/**
+ * Advanced Procedural PBR Texture Suite:
+ * 1. Procedural Noise (seeded 2D FBM + Worley cellular noise)
+ * 2. Normal Mapping (Sobel tangent-space RGB normal maps)
+ * 3. Roughness Mapping (per-pixel matte/gloss micro-variation)
+ * 4. Ambient Occlusion Mapping (crevice & groove darkening)
+ */
+
+export interface FullPBRTextureSet {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
+}
+
+function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function configureRepeat(
+  tex: THREE.CanvasTexture,
+  rx: number,
+  ry: number,
+  isColor = true
+): THREE.CanvasTexture {
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(rx, ry);
+  tex.anisotropy = 8;
+  if (isColor) {
+    tex.colorSpace = THREE.SRGBColorSpace;
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Tileable 2D value noise */
+function hash2(ix: number, iy: number, period: number, seed: number): number {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function tileableNoise(u: number, v: number, freq: number, seed: number): number {
+  const x = u * freq;
+  const y = v * freq;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+
+  const n00 = hash2(ix, iy, freq, seed);
+  const n10 = hash2(ix + 1, iy, freq, seed);
+  const n01 = hash2(ix, iy + 1, freq, seed);
+  const n11 = hash2(ix + 1, iy + 1, freq, seed);
+
+  const nx0 = n00 + (n10 - n00) * sx;
+  const nx1 = n01 + (n11 - n01) * sx;
+  return nx0 + (nx1 - nx0) * sy;
+}
+
+/** Multi-octave tileable Fractal Brownian Motion (FBM) procedural noise */
+export function tileableFBM(u: number, v: number, baseFreq: number, octaves: number, seed: number): number {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = baseFreq;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    sum += tileableNoise(u, v, freq, seed + o * 31) * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2;
+  }
+  return sum / norm;
+}
+
+/** Builds a tangent-space RGB Normal Map from a scalar height buffer via Sobel filter */
+function buildNormalMapFromHeight(
+  heights: Float32Array,
+  size: number,
+  strength: number
+): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size);
+  const img = ctx.createImageData(size, size);
+
+  const sample = (x: number, y: number) => {
+    const wx = ((x % size) + size) % size;
+    const wy = ((y % size) + size) % size;
+    return heights[wy * size + wx];
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br) - (tl + 2 * l + bl);
+      const dy = (bl + 2 * b + br) - (tl + 2 * t + tr);
+
+      let nx = -dx * strength;
+      let ny = -dy * strength;
+      let nz = 1.0;
+      const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const idx = (y * size + x) * 4;
+      img.data[idx] = Math.floor((nx * 0.5 + 0.5) * 255);
+      img.data[idx + 1] = Math.floor((ny * 0.5 + 0.5) * 255);
+      img.data[idx + 2] = Math.floor((nz * 0.5 + 0.5) * 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+/** Wind-rippled Mojave/Sahara desert sand: Albedo + Normal + Roughness + AO */
+export function createDesertSandTextures(): FullPBRTextureSet {
+  const size = 512;
+  const [albedoC, aCtx] = makeCanvas(size);
+  const [roughC, rCtx] = makeCanvas(size);
+  const [aoC, aoCtx] = makeCanvas(size);
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+  const aoImg = aoCtx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+
+      const fbm = tileableFBM(u, v, 6, 4, 101);
+      const fine = tileableFBM(u, v, 32, 2, 307);
+      const warp = (fbm - 0.5) * 3.8;
+
+      // Wind-blown sand ripples modulated by procedural FBM noise
+      const ripple1 = Math.sin((v * 14 + warp * 0.35) * Math.PI * 2) * 0.5 + 0.5;
+      const ripple2 = Math.sin((v * 28 - u * 4 + warp * 0.25) * Math.PI * 2) * 0.5 + 0.5;
+      const h = ripple1 * 0.55 + ripple2 * 0.2 + fbm * 0.15 + fine * 0.1;
+
+      heights[y * size + x] = h;
+      const idx = (y * size + x) * 4;
+
+      // Warm golden ochre albedo with subtle organic variation
+      aImg.data[idx] = Math.min(255, Math.floor(196 + h * 42 + (fbm - 0.5) * 18));
+      aImg.data[idx + 1] = Math.min(255, Math.floor(142 + h * 36 + (fbm - 0.5) * 14));
+      aImg.data[idx + 2] = Math.min(255, Math.floor(84 + h * 26 + (fbm - 0.5) * 10));
+      aImg.data[idx + 3] = 255;
+
+      // Roughness: mostly matte sand with glinting quartz grains on ripple crests
+      const isQuartz = fine > 0.78 && ripple1 > 0.6;
+      const rVal = isQuartz ? 118 : Math.floor(210 + (1 - h) * 38);
+      rImg.data[idx] = rVal;
+      rImg.data[idx + 1] = rVal;
+      rImg.data[idx + 2] = rVal;
+      rImg.data[idx + 3] = 255;
+
+      // Ambient Occlusion: darker in ripple troughs & crevices
+      const aoVal = Math.floor(170 + h * 85);
+      aoImg.data[idx] = aoVal;
+      aoImg.data[idx + 1] = aoVal;
+      aoImg.data[idx + 2] = aoVal;
+      aoImg.data[idx + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+  const normalC = buildNormalMapFromHeight(heights, size, 2.8);
+
+  return {
+    map: configureRepeat(new THREE.CanvasTexture(albedoC), 52, 52, true),
+    normalMap: configureRepeat(new THREE.CanvasTexture(normalC), 52, 52, false),
+    roughnessMap: configureRepeat(new THREE.CanvasTexture(roughC), 52, 52, false),
+    aoMap: configureRepeat(new THREE.CanvasTexture(aoC), 52, 52, false),
+  };
+}
+
+/** Packed desert rally track: Albedo + Normal + Roughness + AO with tire ruts & gravel */
+export function createRallyRoadTextures(): FullPBRTextureSet {
+  const size = 512;
+  const [albedoC, aCtx] = makeCanvas(size);
+  const [roughC, rCtx] = makeCanvas(size);
+  const [aoC, aoCtx] = makeCanvas(size);
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+  const aoImg = aoCtx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+
+      const fbm = tileableFBM(u, v, 8, 4, 211);
+      const pebbles = tileableFBM(u, v, 32, 3, 503);
+
+      // Compacted tire rut depressions at u=0.30 and u=0.70
+      const rutL = Math.exp(-Math.pow((u - 0.3) / 0.08, 2));
+      const rutR = Math.exp(-Math.pow((u - 0.7) / 0.08, 2));
+      const rut = Math.max(rutL, rutR);
+
+      // Dusty sandy shoulders near u=0 and u=1
+      const edgeSand = Math.max(
+        Math.max(0, 1 - u / 0.11),
+        Math.max(0, (u - 0.89) / 0.11)
+      );
+
+      const h = 0.55 - rut * 0.28 + (fbm - 0.5) * 0.22 + (pebbles - 0.5) * 0.18 + edgeSand * 0.16;
+      heights[y * size + x] = h;
+
+      // Base terracotta compacted dirt blended with sand edges & darker ruts
+      let r = 142 - rut * 32 + edgeSand * 58 + (fbm - 0.5) * 28 + (pebbles - 0.5) * 18;
+      let g = 92 - rut * 22 + edgeSand * 48 + (fbm - 0.5) * 20 + (pebbles - 0.5) * 14;
+      let b = 56 - rut * 14 + edgeSand * 30 + (fbm - 0.5) * 14 + (pebbles - 0.5) * 10;
+
+      // Weathered rally edge lines & dashed center amber stripe
+      const isEdgeLine = (u > 0.068 && u < 0.085) || (u > 0.915 && u < 0.932);
+      const isCenterDash = u > 0.49 && u < 0.51 && ((v * 5) % 1) < 0.48;
+      if (isEdgeLine && pebbles > 0.32) {
+        r = r * 0.35 + 245 * 0.65;
+        g = g * 0.35 + 232 * 0.65;
+        b = b * 0.35 + 204 * 0.65;
+      } else if (isCenterDash && pebbles > 0.35) {
+        r = r * 0.3 + 245 * 0.7;
+        g = g * 0.3 + 178 * 0.7;
+        b = b * 0.3 + 38 * 0.7;
+      }
+
+      const idx = (y * size + x) * 4;
+      aImg.data[idx] = Math.max(0, Math.min(255, Math.floor(r)));
+      aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.floor(g)));
+      aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(b)));
+      aImg.data[idx + 3] = 255;
+
+      // Burnished smoother roughness inside compacted tire tracks, rough gravel outside
+      const roughVal = Math.max(125, Math.min(250, Math.floor(228 - rut * 62 + (pebbles - 0.5) * 28)));
+      rImg.data[idx] = roughVal;
+      rImg.data[idx + 1] = roughVal;
+      rImg.data[idx + 2] = roughVal;
+      rImg.data[idx + 3] = 255;
+
+      // AO darkens ruts & pebble crevices
+      const aoVal = Math.max(130, Math.min(255, Math.floor(215 - rut * 42 + (pebbles - 0.5) * 35)));
+      aoImg.data[idx] = aoVal;
+      aoImg.data[idx + 1] = aoVal;
+      aoImg.data[idx + 2] = aoVal;
+      aoImg.data[idx + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+  const normalC = buildNormalMapFromHeight(heights, size, 3.4);
+
+  return {
+    map: configureRepeat(new THREE.CanvasTexture(albedoC), 1, 120, true),
+    normalMap: configureRepeat(new THREE.CanvasTexture(normalC), 1, 120, false),
+    roughnessMap: configureRepeat(new THREE.CanvasTexture(roughC), 1, 120, false),
+    aoMap: configureRepeat(new THREE.CanvasTexture(aoC), 1, 120, false),
+  };
+}
+
+/** Layered red sandstone strata: Albedo + Normal + Roughness + AO */
+export function createSandstoneTextures(): FullPBRTextureSet {
+  const size = 512;
+  const [albedoC, aCtx] = makeCanvas(size);
+  const [roughC, rCtx] = makeCanvas(size);
+  const [aoC, aoCtx] = makeCanvas(size);
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+  const aoImg = aoCtx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+
+      const fbm = tileableFBM(u, v, 6, 4, 709);
+      const cracks = tileableFBM(u, v, 16, 3, 919);
+
+      // Sedimentary horizontal rock strata warped by FBM noise
+      const strataCoord = v * 11 + (fbm - 0.5) * 1.4;
+      const strata = Math.sin(strataCoord * Math.PI * 2) * 0.5 + 0.5;
+      const ledge = Math.pow(strata, 0.65);
+
+      // Sharp horizontal erosion fractures
+      const crackLine = Math.abs(Math.sin(strataCoord * Math.PI * 4)) < 0.08 ? 0.0 : 1.0;
+      const h = (ledge * 0.55 + fbm * 0.25 + cracks * 0.2) * (0.45 + 0.55 * crackLine);
+      heights[y * size + x] = h;
+
+      const idx = (y * size + x) * 4;
+      // Monument Valley red sandstone hues
+      aImg.data[idx] = Math.min(255, Math.floor(115 + ledge * 78 + (fbm - 0.5) * 28));
+      aImg.data[idx + 1] = Math.min(255, Math.floor(48 + ledge * 44 + (fbm - 0.5) * 18));
+      aImg.data[idx + 2] = Math.min(255, Math.floor(28 + ledge * 26 + (fbm - 0.5) * 12));
+      aImg.data[idx + 3] = 255;
+
+      const roughVal = Math.floor(195 + (1 - ledge) * 52);
+      rImg.data[idx] = roughVal;
+      rImg.data[idx + 1] = roughVal;
+      rImg.data[idx + 2] = roughVal;
+      rImg.data[idx + 3] = 255;
+
+      // Deep ambient occlusion inside horizontal rock cracks
+      const aoVal = Math.floor((110 + h * 145) * (0.55 + 0.45 * crackLine));
+      aoImg.data[idx] = aoVal;
+      aoImg.data[idx + 1] = aoVal;
+      aoImg.data[idx + 2] = aoVal;
+      aoImg.data[idx + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+  const normalC = buildNormalMapFromHeight(heights, size, 4.2);
+
+  return {
+    map: configureRepeat(new THREE.CanvasTexture(albedoC), 2, 2, true),
+    normalMap: configureRepeat(new THREE.CanvasTexture(normalC), 2, 2, false),
+    roughnessMap: configureRepeat(new THREE.CanvasTexture(roughC), 2, 2, false),
+    aoMap: configureRepeat(new THREE.CanvasTexture(aoC), 2, 2, false),
+  };
+}
+
+/** Soft radial contact Ambient Occlusion shadow texture placed under vehicle chassis */
+export function createContactAOTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  ctx.clearRect(0, 0, size, size);
+
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.14, size / 2, size / 2, size * 0.48);
+  grad.addColorStop(0, 'rgba(10, 5, 2, 0.72)');
+  grad.addColorStop(0.6, 'rgba(16, 8, 3, 0.36)');
+  grad.addColorStop(1, 'rgba(16, 8, 3, 0.0)');
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Checkered start/finish motorsport banner */
+export function createCheckeredBannerTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512);
+  canvas.height = 128;
+
+  const cell = 32;
+  for (let y = 0; y < 128; y += cell) {
+    for (let x = 0; x < 512; x += cell) {
+      const dark = (x / cell + y / cell) % 2 === 0;
+      ctx.fillStyle = dark ? '#18181b' : '#fef3c7';
+      ctx.fillRect(x, y, cell, cell);
+    }
+  }
+
+  ctx.fillStyle = 'rgba(20, 12, 8, 0.88)';
+  ctx.fillRect(0, 32, 512, 64);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(0, 32, 512, 5);
+  ctx.fillRect(0, 91, 512, 5);
+
+  ctx.fillStyle = '#fffbeb';
+  ctx.font = 'bold 38px "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('WILD & FAST  •  START / FINISH', 256, 65);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/** Glowing chevron boost pad texture */
+export function createBoostPadTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256);
+  ctx.fillStyle = '#18100c';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, 240, 240);
+
+  const colors = ['#f97316', '#f59e0b', '#fde047'];
+  for (let i = 0; i < 3; i++) {
+    const baseY = 58 + i * 68;
+    ctx.strokeStyle = colors[i];
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(46, baseY + 34);
+    ctx.lineTo(128, baseY - 14);
+    ctx.lineTo(210, baseY + 34);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Golden-hour desert sky dome with HDR sun disc (triggers Emissive Bloom + ACES Filmic) */
+export function createDesertSkyDome(): THREE.Mesh {
+  const skyGeo = new THREE.SphereGeometry(950, 32, 24);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      topColor: { value: new THREE.Color('#19457a') },
+      midColor: { value: new THREE.Color('#df8547') },
+      horizonColor: { value: new THREE.Color('#f7c986') },
+      sunDir: { value: new THREE.Vector3(0.55, 0.34, -0.76).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vWorldPosition;
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPosition.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 midColor;
+      uniform vec3 horizonColor;
+      uniform vec3 sunDir;
+      varying vec3 vWorldPosition;
+      void main() {
+        vec3 dir = normalize(vWorldPosition);
+        float h = clamp(dir.y, 0.0, 1.0);
+        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
+        col = mix(col, topColor, smoothstep(0.22, 0.85, h));
+
+        // HDR Sun disc + Mie atmospheric scattering glow
+        float sunAmt = max(dot(dir, sunDir), 0.0);
+        col += vec3(1.0, 0.72, 0.35) * pow(sunAmt, 12.0) * 0.65;
+        col += vec3(1.8, 1.55, 1.15) * smoothstep(0.9965, 0.9992, sunAmt) * 1.8;
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  return new THREE.Mesh(skyGeo, skyMat);
+}
