@@ -197,7 +197,7 @@ export function createDesertSandTextures(): FullPBRTextureSet {
   };
 }
 
-/** Packed desert rally track: Albedo + Normal + Roughness + AO with tire ruts & gravel */
+/** Packed desert rally track: Slightly darker packed sand, deep tire ruts, and soft noise-feathered alpha edges */
 export function createRallyRoadTextures(): FullPBRTextureSet {
   const size = 512;
   const [albedoC, aCtx] = makeCanvas(size);
@@ -217,53 +217,50 @@ export function createRallyRoadTextures(): FullPBRTextureSet {
       const fbm = tileableFBM(u, v, 8, 4, 211);
       const pebbles = tileableFBM(u, v, 32, 3, 503);
 
-      // Compacted tire rut depressions at u=0.30 and u=0.70
-      const rutL = Math.exp(-Math.pow((u - 0.3) / 0.08, 2));
-      const rutR = Math.exp(-Math.pow((u - 0.7) / 0.08, 2));
-      const rut = Math.max(rutL, rutR);
+      // Pronounced twin compacted tire ruts at u=0.28 and u=0.72 + secondary worn tracks
+      const rutL = Math.exp(-Math.pow((u - 0.28) / 0.085, 2));
+      const rutR = Math.exp(-Math.pow((u - 0.72) / 0.085, 2));
+      const rutMid = Math.exp(-Math.pow((u - 0.5) / 0.055, 2)) * 0.25;
+      const rut = Math.max(rutL, rutR, rutMid);
 
-      // Dusty sandy shoulders near u=0 and u=1
-      const edgeSand = Math.max(
-        Math.max(0, 1 - u / 0.11),
-        Math.max(0, (u - 0.89) / 0.11)
-      );
+      // Noise-feathered soft edge alpha so track melts naturally into golden-tan dunes
+      const edgeNoise = (fbm - 0.5) * 0.065;
+      const leftDist = (u + edgeNoise) / 0.14;
+      const rightDist = (1.0 - u + edgeNoise) / 0.14;
+      const edgeT = Math.max(0, Math.min(1, Math.min(leftDist, rightDist)));
+      const softAlpha = edgeT * edgeT * (3 - 2 * edgeT);
 
-      const h = 0.55 - rut * 0.28 + (fbm - 0.5) * 0.22 + (pebbles - 0.5) * 0.18 + edgeSand * 0.16;
+      const h = 0.58 - rut * 0.34 + (fbm - 0.5) * 0.2 + (pebbles - 0.5) * 0.16;
       heights[y * size + x] = h;
 
-      // Base terracotta compacted dirt blended with sand edges & darker ruts
-      let r = 142 - rut * 32 + edgeSand * 58 + (fbm - 0.5) * 28 + (pebbles - 0.5) * 18;
-      let g = 92 - rut * 22 + edgeSand * 48 + (fbm - 0.5) * 20 + (pebbles - 0.5) * 14;
-      let b = 56 - rut * 14 + edgeSand * 30 + (fbm - 0.5) * 14 + (pebbles - 0.5) * 10;
+      // Clearly readable slightly darker compacted desert sand with deeper tire-rut contrast
+      let r = 132 - rut * 38 + (fbm - 0.5) * 24 + (pebbles - 0.5) * 16;
+      let g = 88 - rut * 28 + (fbm - 0.5) * 18 + (pebbles - 0.5) * 12;
+      let b = 52 - rut * 18 + (fbm - 0.5) * 12 + (pebbles - 0.5) * 8;
 
-      // Weathered rally edge lines & dashed center amber stripe
-      const isEdgeLine = (u > 0.068 && u < 0.085) || (u > 0.915 && u < 0.932);
-      const isCenterDash = u > 0.49 && u < 0.51 && ((v * 5) % 1) < 0.48;
-      if (isEdgeLine && pebbles > 0.32) {
-        r = r * 0.35 + 245 * 0.65;
-        g = g * 0.35 + 232 * 0.65;
-        b = b * 0.35 + 204 * 0.65;
-      } else if (isCenterDash && pebbles > 0.35) {
-        r = r * 0.3 + 245 * 0.7;
-        g = g * 0.3 + 178 * 0.7;
-        b = b * 0.3 + 38 * 0.7;
+      // Subtle weathered desert chalk shoulder lines so bends read clearly at 200 km/h
+      const isEdgeLine = (u > 0.125 && u < 0.142) || (u > 0.858 && u < 0.875);
+      if (isEdgeLine && pebbles > 0.36) {
+        r = r * 0.45 + 235 * 0.55;
+        g = g * 0.45 + 216 * 0.55;
+        b = b * 0.45 + 182 * 0.55;
       }
 
       const idx = (y * size + x) * 4;
       aImg.data[idx] = Math.max(0, Math.min(255, Math.floor(r)));
       aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.floor(g)));
       aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(b)));
-      aImg.data[idx + 3] = 255;
+      aImg.data[idx + 3] = Math.floor(softAlpha * 255);
 
-      // Burnished smoother roughness inside compacted tire tracks, rough gravel outside
-      const roughVal = Math.max(125, Math.min(250, Math.floor(228 - rut * 62 + (pebbles - 0.5) * 28)));
+      // Burnished smoother roughness inside compacted tire ruts, matte sandy shoulders
+      const roughVal = Math.max(120, Math.min(248, Math.floor(222 - rut * 68 + (pebbles - 0.5) * 26)));
       rImg.data[idx] = roughVal;
       rImg.data[idx + 1] = roughVal;
       rImg.data[idx + 2] = roughVal;
       rImg.data[idx + 3] = 255;
 
-      // AO darkens ruts & pebble crevices
-      const aoVal = Math.max(130, Math.min(255, Math.floor(215 - rut * 42 + (pebbles - 0.5) * 35)));
+      // AO darkens tire ruts & gravel crevices
+      const aoVal = Math.max(120, Math.min(255, Math.floor(215 - rut * 52 + (pebbles - 0.5) * 32)));
       aoImg.data[idx] = aoVal;
       aoImg.data[idx + 1] = aoVal;
       aoImg.data[idx + 2] = aoVal;
@@ -274,7 +271,7 @@ export function createRallyRoadTextures(): FullPBRTextureSet {
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
   aoCtx.putImageData(aoImg, 0, 0);
-  const normalC = buildNormalMapFromHeight(heights, size, 3.4);
+  const normalC = buildNormalMapFromHeight(heights, size, 3.8);
 
   return {
     map: configureRepeat(new THREE.CanvasTexture(albedoC), 1, 120, true),
