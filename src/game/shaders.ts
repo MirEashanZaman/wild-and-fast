@@ -273,7 +273,7 @@ export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial
     const t = loader.load(path);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 8;
+    t.anisotropy = 4;
     t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     return t;
   };
@@ -359,7 +359,7 @@ export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial
         float terrainFbm(vec2 p) {
           float v = 0.0;
           float a = 0.5;
-          for (int i = 0; i < 3; i++) {
+          for (int i = 0; i < 2; i++) {
             v += a * terrainNoise(p);
             p *= 2.03;
             a *= 0.5;
