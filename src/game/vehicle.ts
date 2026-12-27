@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { VEHICLE_SPECS, type VehicleId, type VehicleSpec } from './types';
 import type { DesertTrack } from './track';
-import { applyFresnelEffect } from './shaders';
+import { applyFresnelEffect, createNitroFlameMaterial } from './shaders';
 import { createContactAOTexture } from './textures';
 
 const DETAILED_4X4_GLB_URL = '/assets/cars/off_road_4x4_racer_with_4_different_skins.glb';
@@ -39,6 +39,27 @@ function getContactAOTexture(): THREE.CanvasTexture {
     sharedContactAOTex = createContactAOTexture();
   }
   return sharedContactAOTex;
+}
+
+let sharedWarmGlowTex: THREE.CanvasTexture | null = null;
+function getWarmGlowTexture(): THREE.CanvasTexture {
+  if (!sharedWarmGlowTex) {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+    grad.addColorStop(0.0, 'rgba(255, 220, 140, 0.95)');
+    grad.addColorStop(0.35, 'rgba(255, 130, 35, 0.65)');
+    grad.addColorStop(0.7, 'rgba(235, 72, 12, 0.22)');
+    grad.addColorStop(1.0, 'rgba(200, 45, 0, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    sharedWarmGlowTex = new THREE.CanvasTexture(canvas);
+    sharedWarmGlowTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  return sharedWarmGlowTex;
 }
 
 /** Builds a realistic 3D helical coilover spring geometry (shared across all cars for 60 FPS) */
@@ -90,7 +111,10 @@ export interface CarMeshBundle {
   wheels: WheelVisual[];
   brakeLights: THREE.MeshStandardMaterial;
   nitroFlames: THREE.Group[];
+  nitroFlameMats: THREE.ShaderMaterial[];
   nitroLight: THREE.PointLight;
+  nitroGroundGlow: THREE.Mesh;
+  exhaustOffsets: THREE.Vector3[];
   dispose: () => void;
 }
 
@@ -184,29 +208,25 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
   blR.position.x = -0.72;
   bodyGroup.add(blL, blR);
 
-  // Twin chrome exhausts & dual-layer animated HDR nitro jet flames + dynamic rear exhaust glow light
+  // Twin chrome exhausts & procedural flickering nitro flames (blue-white core + orange tips, additive blending)
   const nitroFlames: THREE.Group[] = [];
-  const outerFlameMat = trackMat(new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#38bdf8').multiplyScalar(2.6),
-    transparent: true,
-    opacity: 0.78,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }));
-  const innerCoreMat = trackMat(new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#fef3c7').multiplyScalar(3.2),
-    transparent: true,
-    opacity: 0.95,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }));
-  const outerGeo = trackGeo(new THREE.ConeGeometry(0.17, 1.35, 10));
-  outerGeo.rotateX(-Math.PI / 2);
-  outerGeo.translate(0, 0, -0.65);
+  const nitroFlameMats: THREE.ShaderMaterial[] = [];
+  const exhaustOffsets: THREE.Vector3[] = [];
 
-  const innerGeo = trackGeo(new THREE.ConeGeometry(0.085, 0.85, 8));
-  innerGeo.rotateX(-Math.PI / 2);
-  innerGeo.translate(0, 0, -0.4);
+  const outerFlameMat = trackMat(createNitroFlameMaterial(false));
+  const innerCoreMat = trackMat(createNitroFlameMaterial(true));
+  nitroFlameMats.push(outerFlameMat, innerCoreMat);
+
+  // Open tapered flame shells oriented along -Z with uv.y = 0 at pipe exit -> 1 at tip
+  const makeFlameShellGeo = (baseR: number, tipR: number, length: number, radSegs: number, heightSegs: number) => {
+    const g = new THREE.CylinderGeometry(tipR, baseR, length, radSegs, heightSegs, true);
+    // CylinderGeometry has +Y as top (uv.y=1) and -Y as bottom (uv.y=0); rotate so +Y points along -Z
+    g.rotateX(-Math.PI / 2);
+    g.translate(0, 0, -length * 0.5);
+    return trackGeo(g);
+  };
+  const outerGeo = makeFlameShellGeo(0.115, 0.018, 1.38, 14, 8);
+  const innerGeo = makeFlameShellGeo(0.068, 0.012, 0.68, 12, 5);
 
   const pipeGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8));
   for (const side of [-0.46, 0.46]) {
@@ -215,17 +235,44 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
     pipe.position.set(side, 0.36, -halfLen - 0.05);
     bodyGroup.add(pipe);
 
+    const exitPos = new THREE.Vector3(side, 0.36, -halfLen - 0.21);
+    exhaustOffsets.push(exitPos.clone());
+
     const flameGroup = new THREE.Group();
-    flameGroup.position.set(side, 0.36, -halfLen - 0.22);
-    flameGroup.add(new THREE.Mesh(outerGeo, outerFlameMat), new THREE.Mesh(innerGeo, innerCoreMat));
+    flameGroup.position.copy(exitPos);
+    const outerMesh = new THREE.Mesh(outerGeo, outerFlameMat);
+    const innerMesh = new THREE.Mesh(innerGeo, innerCoreMat);
+    outerMesh.renderOrder = 5;
+    innerMesh.renderOrder = 6;
+    flameGroup.add(outerMesh, innerMesh);
     flameGroup.visible = false;
     bodyGroup.add(flameGroup);
     nitroFlames.push(flameGroup);
   }
 
-  const nitroLight = new THREE.PointLight('#38bdf8', 0, 10, 2);
-  nitroLight.position.set(0, 0.45, -halfLen - 0.65);
+  // Warm orange-amber exhaust glow light illuminating rear bodywork and ground beneath car
+  const nitroLight = new THREE.PointLight('#ff8a34', 0, 14, 1.8);
+  nitroLight.position.set(0, 0.46, -halfLen - 0.55);
   bodyGroup.add(nitroLight);
+
+  // Additive warm ground glow decal beneath exhaust pipes (visible on all quality presets at zero light cost)
+  const glowGeo = trackGeo(new THREE.PlaneGeometry(3.4, 3.8));
+  glowGeo.rotateX(-Math.PI / 2);
+  const glowMat = trackMat(new THREE.MeshBasicMaterial({
+    map: getWarmGlowTexture(),
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  }));
+  const nitroGroundGlow = new THREE.Mesh(glowGeo, glowMat);
+  nitroGroundGlow.position.set(0, -0.44, -halfLen - 0.75);
+  nitroGroundGlow.renderOrder = 2;
+  nitroGroundGlow.visible = false;
+  root.add(nitroGroundGlow);
 
   // 4 Detached Wheel Visuals + Visible Animated Coilover & A-Arm Suspension
   const wheels: WheelVisual[] = [];
@@ -463,7 +510,19 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
     ownedMaterials.clear();
   };
 
-  return { root, bodyGroup, contactShadow, wheels, brakeLights, nitroFlames, nitroLight, dispose };
+  return {
+    root,
+    bodyGroup,
+    contactShadow,
+    wheels,
+    brakeLights,
+    nitroFlames,
+    nitroFlameMats,
+    nitroLight,
+    nitroGroundGlow,
+    exhaustOffsets,
+    dispose,
+  };
 }
 
 /** Updates visible coilover shock compression & A-arm angle between chassis anchor and wheel hub */
@@ -522,10 +581,16 @@ export class PlayerVehicle {
   public gear = 1;
   public boost = 100;
   public isBoosting = false;
+  /** Smoothly animated nitro visual envelope (0 = off, ~1 = steady, up to ~1.45 on ignition burst) */
+  public nitroVisual = 0;
+  /** Short ignition burst envelope (1 -> 0 over ~0.22s when nitro engages) */
+  public nitroBurst = 0;
   public isDrifting = false;
   public groundedWheels = 0;
   public currentSteer = 0;
 
+  private wasBoosting = false;
+  private nitroTime = 0;
   private wheelSpinAngles = [0, 0, 0, 0];
   private wheelOffsets: THREE.Vector3[];
 
@@ -654,6 +719,10 @@ export class PlayerVehicle {
     this.controller.setWheelSteering(1, this.currentSteer);
 
     const wantsBoost = allowDrive && input.boost && this.boost > 1 && input.throttle > 0.1;
+    if (wantsBoost && !this.wasBoosting) {
+      this.nitroBurst = 1.0; // Trigger short ignition burst on nitro start
+    }
+    this.wasBoosting = wantsBoost;
     this.isBoosting = wantsBoost;
     if (wantsBoost) {
       this.boost = Math.max(0, this.boost - dt * 28);
@@ -661,6 +730,13 @@ export class PlayerVehicle {
       const regen = this.isDrifting ? 18 : 5.5;
       this.boost = Math.min(100, this.boost + dt * regen);
     }
+
+    // Smooth ignition burst spike & quick fade-out envelope on release
+    this.nitroBurst = Math.max(0, this.nitroBurst - dt * 4.8);
+    const targetVisual = wantsBoost ? 1.0 + this.nitroBurst * 0.48 : 0.0;
+    const rampSpeed = wantsBoost ? 18.0 : 8.5; // Fast ignition burst, quick smooth fade on release
+    this.nitroVisual = THREE.MathUtils.lerp(this.nitroVisual, targetVisual, Math.min(1, dt * rampSpeed));
+    if (!wantsBoost && this.nitroVisual < 0.01) this.nitroVisual = 0;
 
     const maxSpeed = this.isBoosting ? this.spec.maxSpeedKmh * 1.24 : this.spec.maxSpeedKmh;
     let engineForce = 0;
@@ -784,15 +860,32 @@ export class PlayerVehicle {
     }
 
     this.meshBundle.brakeLights.emissiveIntensity = input.brake > 0.1 || input.handbrake ? 2.8 : 0.55;
-    for (const flame of this.meshBundle.nitroFlames) {
-      flame.visible = this.isBoosting;
-      if (this.isBoosting) {
-        const lenFlicker = 0.78 + Math.random() * 0.65;
-        const radFlicker = 0.88 + Math.random() * 0.28;
-        flame.scale.set(radFlicker, radFlicker, lenFlicker);
+    this.nitroTime += dt;
+    const nv = this.nitroVisual;
+    const flameVisible = nv > 0.015;
+    for (const mat of this.meshBundle.nitroFlameMats) {
+      mat.uniforms.uTime.value = this.nitroTime;
+      mat.uniforms.uIntensity.value = nv;
+    }
+    for (let i = 0; i < this.meshBundle.nitroFlames.length; i++) {
+      const flame = this.meshBundle.nitroFlames[i];
+      flame.visible = flameVisible;
+      if (flameVisible) {
+        const flicker = 0.88 + Math.sin(this.nitroTime * 62 + i * 2.1) * 0.1 + Math.random() * 0.14;
+        const lenScale = (0.45 + nv * 0.72) * flicker;
+        const radScale = (0.78 + nv * 0.24 + this.nitroBurst * 0.18) * (0.94 + Math.random() * 0.12);
+        flame.scale.set(radScale, radScale, lenScale);
       }
     }
-    this.meshBundle.nitroLight.intensity = this.isBoosting ? 5.5 + Math.random() * 2.5 : 0;
+    const lightFlicker = 0.88 + Math.sin(this.nitroTime * 58) * 0.12 + Math.random() * 0.14;
+    this.meshBundle.nitroLight.intensity = flameVisible ? nv * 6.2 * lightFlicker : 0;
+    this.meshBundle.nitroGroundGlow.visible = flameVisible;
+    if (flameVisible) {
+      const glowMat = this.meshBundle.nitroGroundGlow.material as THREE.MeshBasicMaterial;
+      glowMat.opacity = Math.min(0.85, nv * 0.52 * lightFlicker);
+      const glowScale = 0.85 + nv * 0.35;
+      this.meshBundle.nitroGroundGlow.scale.set(glowScale, 1, glowScale);
+    }
   }
 
   public syncVisuals(dt: number) {
@@ -822,10 +915,11 @@ export class PlayerVehicle {
       updateSuspensionVisual(wVis.suspension, wheelLocalPos, this.spec.suspensionRestLength);
     }
 
-    // Keep soft contact shadow hugging the ground plane directly beneath the tires
+    // Keep soft contact shadow & nitro ground glow hugging the ground plane directly beneath the tires
     avgSusp *= 0.25;
     const groundLocalY = 0.24 - avgSusp - this.spec.wheelRadius + 0.06;
     this.meshBundle.contactShadow.position.y = groundLocalY;
+    this.meshBundle.nitroGroundGlow.position.y = groundLocalY + 0.03;
     const shadowMat = this.meshBundle.contactShadow.material as THREE.MeshBasicMaterial;
     shadowMat.opacity = this.groundedWheels > 0 ? 0.9 : 0.38;
   }
@@ -843,6 +937,15 @@ export class PlayerVehicle {
   public getHeading(): number {
     const f = this.getForwardVector();
     return Math.atan2(f.x, f.z);
+  }
+
+  /** Returns world-space positions of the twin exhaust pipe exits */
+  public getExhaustWorldPositions(): THREE.Vector3[] {
+    const p = this.chassisBody.translation();
+    const r = this.chassisBody.rotation();
+    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const origin = new THREE.Vector3(p.x, p.y, p.z);
+    return this.meshBundle.exhaustOffsets.map((off) => off.clone().applyQuaternion(q).add(origin));
   }
 
   /** Returns exact world-space ground contact point and grounded flag for wheel i (0..3) */
