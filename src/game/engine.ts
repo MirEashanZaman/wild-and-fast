@@ -13,7 +13,8 @@ import {
   DESERT_SUN_DIR,
   loadPolyHavenHDRI,
 } from './shaders';
-import { buildDesertTrack, type DesertTrack } from './track';
+import { buildTrack, type DesertTrack } from './track';
+import { DEFAULT_MAP_ID, getMapConfig, type MapConfig, type MapId } from './maps';
 import {
   AIRacer,
   getDistinctAILiveryColors,
@@ -39,7 +40,6 @@ import type {
 const STORAGE_KEY = 'wild_and_fast_best_times_v1';
 const QUALITY_STORAGE_KEY = 'wild_and_fast_quality_v1';
 const MOTION_BLUR_STORAGE_KEY = 'wild_and_fast_motion_blur_v1';
-const POLY_HAVEN_HDRI_URL = '/assets/hdri/syferfontein_1d_clear_puresky_1k.hdr';
 
 export function loadSavedQuality(): QualityPreset {
   try {
@@ -102,7 +102,10 @@ export class DesertRacingEngine {
   private motionBlurEnabled: boolean = loadSavedMotionBlur();
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
+  private hemiLight!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
+  private activeMap: MapConfig = getMapConfig(DEFAULT_MAP_ID);
+  private mapLoadGeneration = 0;
   private shaderTime = 0;
 
   private world!: JoltPhysicsWorld;
@@ -115,6 +118,7 @@ export class DesertRacingEngine {
 
   private phase: GamePhase = 'menu';
   private config: RaceConfig = {
+    mapId: DEFAULT_MAP_ID,
     vehicleId: 'dune-viper',
     totalLaps: 3,
     mode: 'race',
@@ -199,44 +203,9 @@ export class DesertRacingEngine {
     canvas.style.pointerEvents = 'none';
     this.container.appendChild(canvas);
 
-    // 2. Scene, Clear Warm Sunset Poly Haven HDRI Sky & Reduced Distance Haze
+    // 2. Scene, Lights & Post-Processing Pipeline (configured dynamically per active MapConfig)
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#c88e5a', 0.00095);
-    this.fallbackSkyDome = createDesertSkyDome();
-    this.scene.add(this.fallbackSkyDome);
-
-    const fallbackHdri = createDesertHDRIEnvironment(this.renderer);
-    this.scene.environment = fallbackHdri.envMap;
-    this.scene.environmentIntensity = 0.45;
-    this.disposeHDRI = fallbackHdri.dispose;
-
-    // Load genuine Poly Haven CC0 clear warm sunset HDRI sky asynchronously
-    loadPolyHavenHDRI(this.renderer, POLY_HAVEN_HDRI_URL)
-      .then((loaded) => {
-        if (this.disposed) {
-          loaded.dispose();
-          return;
-        }
-        this.disposeHDRI?.();
-        this.disposeHDRI = loaded.dispose;
-        this.scene.background = loaded.background;
-        this.scene.backgroundBlurriness = 0.0;
-        this.scene.backgroundIntensity = 0.95;
-        this.scene.environment = loaded.envMap;
-        this.scene.environmentIntensity =
-          this.quality === 'low' ? 0.46 : this.quality === 'medium' ? 0.54 : 0.62;
-        this.sunDirection.copy(loaded.sunDirection);
-        this.track?.setLightShaftsSunDirection(this.sunDirection);
-        if (this.fallbackSkyDome) {
-          this.scene.remove(this.fallbackSkyDome);
-          this.fallbackSkyDome.geometry.dispose();
-          (this.fallbackSkyDome.material as THREE.Material).dispose();
-          this.fallbackSkyDome = null;
-        }
-      })
-      .catch(() => {
-        // Fallback procedural HDRI remains active cleanly
-      });
+    this.scene.fog = new THREE.FogExp2(this.activeMap.sky.fogColor, this.activeMap.sky.fogDensity);
 
     this.camera = new THREE.PerspectiveCamera(
       64,
@@ -245,12 +214,18 @@ export class DesertRacingEngine {
       1400
     );
 
-    // Soft warm sky / golden sand hemisphere fill light so shadows stay readable
-    const hemi = new THREE.HemisphereLight('#ffe8c8', '#8c623d', 0.42);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(
+      this.activeMap.lighting.hemiSky,
+      this.activeMap.lighting.hemiGround,
+      this.activeMap.lighting.hemiIntensity
+    );
+    this.scene.add(this.hemiLight);
 
-    // Warm Low Golden Sunset Sun with Tight, Crisp Soft Directional Shadows
-    this.sunLight = new THREE.DirectionalLight('#ffc98c', 3.15);
+    // Directional Sun with Tight, Crisp Soft Shadows
+    this.sunLight = new THREE.DirectionalLight(
+      this.activeMap.lighting.sunColor,
+      this.activeMap.lighting.sunIntensity
+    );
     this.sunLight.position.copy(this.sunDirection).multiplyScalar(95);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -269,7 +244,7 @@ export class DesertRacingEngine {
     this.scene.add(this.sunLight.target);
 
     // Post-Processing Pipeline:
-    // RenderPass -> Subtle Emissive UnrealBloomPass -> Velocity MotionBlurPass -> Desert ColorGradePass -> ACES Filmic sRGB OutputPass
+    // RenderPass -> Subtle Emissive UnrealBloomPass -> Velocity MotionBlurPass -> ColorGradePass -> ACES Filmic sRGB OutputPass
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
     this.composer = new EffectComposer(this.renderer);
@@ -282,22 +257,14 @@ export class DesertRacingEngine {
     this.composer.addPass(this.colorGradePass);
     this.composer.addPass(new OutputPass());
 
-    // Apply saved Low/Medium/High quality preset for 60 FPS laptop performance
-    this.applyQualityPreset(this.quality);
-
-    // 3. JoltPhysics World
+    // 3. JoltPhysics World & Shared Effects
     this.world = new JoltPhysicsWorld(jolt, -14.5);
-
-    // 4. Track, Tire Tracks & Particles
-    this.track = buildDesertTrack(this.scene, this.world);
-    this.track.setLightShaftsSunDirection(this.sunDirection);
-    this.track.setLightShaftsVisible(this.quality !== 'low');
     this.tireTracks = new DesertTireTracks(this.scene);
     this.particles = new DesertParticleSystem(this.scene);
-    this.particles.setQuality(this.quality, this.renderer.getPixelRatio());
 
-    // 5. Spawn Initial Preview Vehicle on the Starting Grid
-    this.spawnRacers(this.config);
+    // 4. Load Active Map Config (sky, lighting, terrain, scenery, weather, audio, racers)
+    this.loadMap(this.config.mapId ?? DEFAULT_MAP_ID);
+    this.applyQualityPreset(this.quality);
 
     // Listeners
     window.addEventListener('resize', this.handleResize);
@@ -308,6 +275,105 @@ export class DesertRacingEngine {
     this.lastTime = performance.now();
     this.emitTelemetry();
     this.loop(this.lastTime);
+
+    return this.track.minimapPoints;
+  }
+
+  /**
+   * Loads a MapConfig lazily and disposes the previous map's track, HDRI, textures,
+   * scenery meshes, and Jolt static bodies before mounting the new map.
+   */
+  public loadMap(mapId: MapId): MinimapPoint[] {
+    const mapCfg = getMapConfig(mapId);
+    this.activeMap = mapCfg;
+    this.config.mapId = mapCfg.id;
+    const loadGen = ++this.mapLoadGeneration;
+
+    // 1. Dispose previous map's vehicles, track meshes/textures/Jolt static bodies, and HDRI
+    if (this.player) {
+      this.player.dispose(this.scene);
+    }
+    for (const ai of this.aiRacers) {
+      ai.dispose(this.scene);
+    }
+    this.aiRacers = [];
+    this.track?.dispose(this.scene, this.world);
+    this.tireTracks?.reset();
+
+    if (this.fallbackSkyDome) {
+      this.scene.remove(this.fallbackSkyDome);
+      this.fallbackSkyDome.geometry.dispose();
+      (this.fallbackSkyDome.material as THREE.Material).dispose();
+      this.fallbackSkyDome = null;
+    }
+    this.disposeHDRI?.();
+    this.disposeHDRI = null;
+    this.scene.background = null;
+
+    // 2. Apply Sky, Fog & Lighting from MapConfig
+    this.scene.fog = new THREE.FogExp2(mapCfg.sky.fogColor, mapCfg.sky.fogDensity);
+    this.fallbackSkyDome = createDesertSkyDome();
+    this.scene.add(this.fallbackSkyDome);
+
+    const fallbackHdri = createDesertHDRIEnvironment(this.renderer);
+    this.scene.environment = fallbackHdri.envMap;
+    this.scene.environmentIntensity = mapCfg.sky.envIntensity[this.quality];
+    this.disposeHDRI = fallbackHdri.dispose;
+
+    this.hemiLight.color.set(mapCfg.lighting.hemiSky);
+    this.hemiLight.groundColor.set(mapCfg.lighting.hemiGround);
+    this.hemiLight.intensity = mapCfg.lighting.hemiIntensity;
+    this.sunLight.color.set(mapCfg.lighting.sunColor);
+    this.sunLight.intensity = mapCfg.lighting.sunIntensity;
+    this.renderer.toneMappingExposure = mapCfg.lighting.exposure;
+
+    if (this.colorGradePass) {
+      this.colorGradePass.uniforms.uExposure.value = mapCfg.lighting.colorGrade.exposure;
+      this.colorGradePass.uniforms.uContrast.value = mapCfg.lighting.colorGrade.contrast;
+      this.colorGradePass.uniforms.uSaturation.value = mapCfg.lighting.colorGrade.saturation;
+      this.colorGradePass.uniforms.uVignette.value = mapCfg.lighting.colorGrade.vignette;
+      this.colorGradePass.uniforms.uHeatStrength.value =
+        mapCfg.lighting.colorGrade.heatStrength[this.quality];
+    }
+
+    if (mapCfg.sky.hdriUrl) {
+      loadPolyHavenHDRI(this.renderer, mapCfg.sky.hdriUrl)
+        .then((loaded) => {
+          if (this.disposed || this.mapLoadGeneration !== loadGen) {
+            loaded.dispose();
+            return;
+          }
+          this.disposeHDRI?.();
+          this.disposeHDRI = loaded.dispose;
+          this.scene.background = loaded.background;
+          this.scene.backgroundBlurriness = 0.0;
+          this.scene.backgroundIntensity = mapCfg.sky.backgroundIntensity;
+          this.scene.environment = loaded.envMap;
+          this.scene.environmentIntensity = mapCfg.sky.envIntensity[this.quality];
+          this.sunDirection.copy(loaded.sunDirection);
+          this.track?.setLightShaftsSunDirection(this.sunDirection);
+          if (this.fallbackSkyDome) {
+            this.scene.remove(this.fallbackSkyDome);
+            this.fallbackSkyDome.geometry.dispose();
+            (this.fallbackSkyDome.material as THREE.Material).dispose();
+            this.fallbackSkyDome = null;
+          }
+        })
+        .catch(() => {
+          // Fallback procedural HDRI remains active cleanly
+        });
+    }
+
+    // 3. Apply Weather & Surface Audio from MapConfig
+    this.particles.applyMapWeather(mapCfg.weather);
+    this.particles.setQuality(this.quality, this.renderer.getPixelRatio());
+    this.audio.applyMapSounds(mapCfg.sounds);
+
+    // 4. Build Track & Scenery from MapConfig and Spawn Racers
+    this.track = buildTrack(this.scene, this.world, mapCfg);
+    this.track.setLightShaftsSunDirection(this.sunDirection);
+    this.track.setLightShaftsVisible(this.quality !== 'low');
+    this.spawnRacers(this.config);
 
     return this.track.minimapPoints;
   }
@@ -325,9 +391,14 @@ export class DesertRacingEngine {
     }
     this.keys.clear();
     this.audio.unlock();
-    this.config = { ...config };
+    const targetMapId = config.mapId ?? this.activeMap.id;
+    this.config = { ...config, mapId: targetMapId };
     this.tireTracks?.reset();
-    this.spawnRacers(this.config);
+    if (targetMapId !== this.activeMap.id) {
+      this.loadMap(targetMapId);
+    } else {
+      this.spawnRacers(this.config);
+    }
 
     this.phase = 'countdown';
     this.countdownTimer = 3.2;
@@ -455,8 +526,8 @@ export class DesertRacingEngine {
     }
     this.colorGradePass.enabled = preset !== 'low';
     this.colorGradePass.uniforms.uHeatStrength.value =
-      preset === 'low' ? 0.0 : preset === 'medium' ? 0.55 : 0.95;
-    this.scene.environmentIntensity = preset === 'low' ? 0.46 : preset === 'medium' ? 0.54 : 0.62;
+      this.activeMap.lighting.colorGrade.heatStrength[preset];
+    this.scene.environmentIntensity = this.activeMap.sky.envIntensity[preset];
 
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
@@ -515,11 +586,7 @@ export class DesertRacingEngine {
 
     if (cfg.mode === 'race') {
       const aiColors = getDistinctAILiveryColors(cfg.vehicleId);
-      const rivalSpecs: { id: string; name: string; vId: VehicleId; t: number; lane: number; speed: number }[] = [
-        { id: 'ai-1', name: 'Scorpion', vId: 'mirage-gt', t: 0.995, lane: 3.4, speed: 44 },
-        { id: 'ai-2', name: 'Sandstorm', vId: 'baja-titan', t: 0.977, lane: 3.4, speed: 41 },
-        { id: 'ai-3', name: 'Sidewinder', vId: 'dune-viper', t: 0.968, lane: -3.4, speed: 38 },
-      ];
+      const rivalSpecs = this.activeMap.track.aiRivals;
       rivalSpecs.forEach((r, idx) => {
         const liveryColor = aiColors[idx % aiColors.length];
         this.aiRacers.push(
@@ -529,7 +596,7 @@ export class DesertRacingEngine {
             this.track,
             r.id,
             r.name,
-            r.vId,
+            r.vehicleId,
             liveryColor,
             r.t,
             r.lane,
@@ -631,14 +698,16 @@ export class DesertRacingEngine {
     // beyond that triggers stronger off-track sand drag + countdown reset.
     const prePos = this.player.getPosition();
     const preClosest = this.track.getClosestTrackT(prePos);
+    const surface = this.track.getSurfaceAt(prePos.x, prePos.z);
     const { roadHalfWidth, offTrackRadius } = preClosest.limits;
     const limitsCfg = this.track.limitsConfig;
-    const sandDrag =
+    const offRoadDrag =
       allowDrive && preClosest.distance > roadHalfWidth
         ? preClosest.distance > offTrackRadius
           ? limitsCfg.offTrackDrag
           : limitsCfg.shoulderDrag
         : 0;
+    const sandDrag = offRoadDrag + (allowDrive ? surface.extraDrag : 0);
 
     // Fixed-timestep JoltPhysics loop (Player WheeledVehicleController + AI dynamic bodies collide natively!)
     const preProgress = this.computePlayerProgress(preClosest.t);
@@ -1145,6 +1214,7 @@ export class DesertRacingEngine {
         ai.dispose(this.scene);
       }
       this.aiRacers = [];
+      this.track?.dispose(this.scene, this.world);
       this.world.dispose();
     }
     this.tireTracks?.dispose(this.scene);
