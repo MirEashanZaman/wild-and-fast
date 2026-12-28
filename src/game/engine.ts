@@ -339,6 +339,10 @@ export class DesertRacingEngine {
       this.colorGradePass.uniforms.uVignette.value = mapCfg.lighting.colorGrade.vignette;
       this.colorGradePass.uniforms.uHeatStrength.value =
         mapCfg.lighting.colorGrade.heatStrength[this.quality];
+      this.colorGradePass.uniforms.uFogColor.value.set(mapCfg.sky.fogColor);
+      this.colorGradePass.uniforms.uSunGlowColor.value.set(mapCfg.lighting.sunColor);
+      this.colorGradePass.uniforms.uVolumetricFogStrength.value =
+        this.quality === 'low' ? 0.0 : this.quality === 'medium' ? 0.22 : 0.32;
     }
 
     if (mapCfg.sky.hdriUrl) {
@@ -544,6 +548,8 @@ export class DesertRacingEngine {
     this.colorGradePass.enabled = preset !== 'low';
     this.colorGradePass.uniforms.uHeatStrength.value =
       this.activeMap.lighting.colorGrade.heatStrength[preset];
+    this.colorGradePass.uniforms.uVolumetricFogStrength.value =
+      preset === 'low' ? 0.0 : preset === 'medium' ? 0.22 : 0.32;
     this.scene.environmentIntensity = this.activeMap.sky.envIntensity[preset];
 
     const w = this.container.clientWidth;
@@ -998,8 +1004,16 @@ export class DesertRacingEngine {
     // Update Camera
     this.updateCamera(dt, playerPos);
 
-    // Project rear exhaust position to screen UV for localized nitro exhaust heat distortion
+    // Project rear exhaust position & sun direction to screen UV for heat distortion + volumetric Mie fog
     if (this.colorGradePass && this.colorGradePass.enabled) {
+      const sunWorld = this.camera.position.clone().addScaledVector(this.sunDirection, 400);
+      sunWorld.project(this.camera);
+      const sunInFront = sunWorld.z < 1.0;
+      this.colorGradePass.uniforms.uSunScreenUv.value.set(
+        sunInFront ? sunWorld.x * 0.5 + 0.5 : 2.5,
+        sunInFront ? sunWorld.y * 0.5 + 0.5 : 2.5
+      );
+
       const nitroHeat = this.phase === 'racing' && this.cameraMode !== 'hood'
         ? Math.min(1, this.player.nitroVisual) * (this.quality === 'high' ? 1.0 : 0.72)
         : 0;
