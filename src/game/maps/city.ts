@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { tileableFBM } from '../textures';
+import { buildNormalMapFromHeight, tileableFBM } from '../textures';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -57,7 +57,11 @@ function buildCityWetZones(): SurfaceZone[] {
   });
 }
 
-function createWetAsphaltRoadTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+function createWetAsphaltRoadTextures(): {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
   const size = 512;
   const albedoC = document.createElement('canvas');
   albedoC.width = size;
@@ -71,6 +75,7 @@ function createWetAsphaltRoadTextures(): { map: THREE.CanvasTexture; roughnessMa
 
   const aImg = aCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -79,6 +84,7 @@ function createWetAsphaltRoadTextures(): { map: THREE.CanvasTexture; roughnessMa
       const grain = tileableFBM(u, v, 24, 3, 511);
       const puddleNoise = tileableFBM(u, v, 5, 3, 907);
       const isPuddle = puddleNoise > 0.56;
+      heights[y * size + x] = isPuddle ? 0.45 : 0.5 + (grain - 0.5) * 0.25;
 
       // Dark wet asphalt base
       let r = 24 + grain * 14 - (isPuddle ? 8 : 0);
@@ -100,8 +106,8 @@ function createWetAsphaltRoadTextures(): { map: THREE.CanvasTexture; roughnessMa
       aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(b)));
       aImg.data[idx + 3] = 255;
 
-      // Wet puddles are glossy (low roughness ~30), damp asphalt ~115
-      const roughVal = isPuddle ? Math.floor(28 + grain * 24) : Math.floor(105 + grain * 42);
+      // Wet puddles are glossy (low roughness ~28), damp asphalt ~105
+      const roughVal = isPuddle ? Math.floor(24 + grain * 22) : Math.floor(105 + grain * 42);
       rImg.data[idx] = roughVal;
       rImg.data[idx + 1] = roughVal;
       rImg.data[idx + 2] = roughVal;
@@ -110,6 +116,7 @@ function createWetAsphaltRoadTextures(): { map: THREE.CanvasTexture; roughnessMa
   }
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
+  const normalC = buildNormalMapFromHeight(heights, size, 2.2);
 
   const map = new THREE.CanvasTexture(albedoC);
   map.wrapS = THREE.RepeatWrapping;
@@ -118,13 +125,19 @@ function createWetAsphaltRoadTextures(): { map: THREE.CanvasTexture; roughnessMa
   map.anisotropy = 8;
   map.colorSpace = THREE.SRGBColorSpace;
 
+  const normalMap = new THREE.CanvasTexture(normalC);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(1, 115);
+  normalMap.anisotropy = 8;
+
   const roughnessMap = new THREE.CanvasTexture(roughC);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
   roughnessMap.repeat.set(1, 115);
   roughnessMap.anisotropy = 8;
 
-  return { map, roughnessMap };
+  return { map, normalMap, roughnessMap };
 }
 
 function createSkyscraperWindowTexture(): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
@@ -248,13 +261,15 @@ export const CITY_MAP_CONFIG: MapConfig = {
       return { material: mat, dispose: () => mat.dispose() };
     },
     createRoadMaterial: () => {
-      const { map, roughnessMap } = createWetAsphaltRoadTextures();
+      const { map, normalMap, roughnessMap } = createWetAsphaltRoadTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
+        normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap,
         roughness: 1.0,
-        metalness: 0.22,
-        envMapIntensity: 1.45,
+        metalness: 0.24,
+        envMapIntensity: 1.55,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
@@ -263,6 +278,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
         material: mat,
         dispose: () => {
           map.dispose();
+          normalMap.dispose();
           roughnessMap.dispose();
           mat.dispose();
         },
