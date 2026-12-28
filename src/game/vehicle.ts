@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGLTFLoader } from './ktx2';
 import type JoltTypes from 'jolt-physics';
 import { LAYER_MOVING, type JoltPhysicsWorld } from './physics';
 import { VEHICLE_SPECS, type VehicleId, type VehicleSpec } from './types';
@@ -54,7 +54,7 @@ export function getDistinctAILiveryColors(playerVehicleId: VehicleId): string[] 
   return ALL_AI_LIVERY_TINTS.filter((c) => c.toLowerCase() !== playerTint);
 }
 
-const gltfLoader = new GLTFLoader();
+const gltfLoader = createGLTFLoader();
 const glbCache = new Map<string, Promise<THREE.Group>>();
 
 function loadCarGLB(url: string): Promise<THREE.Group> {

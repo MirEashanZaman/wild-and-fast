@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { loadKTX2Texture } from './ktx2';
 
 // Warm low golden-hour sun direction (~19° elevation)
 export const DESERT_SUN_DIR = new THREE.Vector3(0.62, 0.32, -0.71).normalize();
@@ -394,51 +395,55 @@ export function ensureAOChannel(geo: THREE.BufferGeometry) {
  * and terrain slope/height weights so repetition disappears across the entire desert.
  */
 export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial {
-  const loader = new THREE.TextureLoader();
-
-  const loadTex = (path: string, isColor: boolean) => {
-    const t = loader.load(path);
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 4;
-    t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    return t;
-  };
-
-  // Texture Set A: Wind-rippled desert sand (dune crests & open flats)
-  const sandADiff = loadTex('/assets/textures/aerial_sand_diff_1k.jpg', true);
-  const sandANor = loadTex('/assets/textures/aerial_sand_nor_1k.jpg', false);
-  const sandARough = loadTex('/assets/textures/aerial_sand_rough_1k.jpg', false);
-
-  // Texture Set B: Fine granular coastal/desert sand (macro anti-tiling patch blend)
-  const sandBDiff = loadTex('/assets/textures/coast_sand_01_diff_1k.jpg', true);
-  const sandBNor = loadTex('/assets/textures/coast_sand_01_nor_1k.jpg', false);
-  const sandBRough = loadTex('/assets/textures/coast_sand_01_rough_1k.jpg', false);
-
-  // Texture Set C: Cracked red desert earth (slopes, canyon floor & dry troughs)
-  const redDiff = loadTex('/assets/textures/cracked_red_ground_diff_1k.jpg', true);
-  const redNor = loadTex('/assets/textures/cracked_red_ground_nor_1k.jpg', false);
-  const redRough = loadTex('/assets/textures/cracked_red_ground_rough_1k.jpg', false);
+  let activeShader: THREE.WebGLProgramParametersWithUniforms | null = null;
+  const uniformTex: Record<string, THREE.Texture> = {};
 
   const mat = new THREE.MeshStandardMaterial({
-    map: sandADiff,
-    normalMap: sandANor,
     normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: sandARough,
     roughness: 1.0,
     metalness: 0.0,
   });
 
+  const bindKTX2 = (
+    key: string,
+    baseName: string,
+    isColor: boolean,
+    isNormal: boolean,
+    onMatSlot?: (t: THREE.Texture) => void
+  ): THREE.Texture => {
+    const h = loadKTX2Texture(
+      `/assets/textures/${baseName}.ktx2`,
+      `/assets/textures/${baseName}.jpg`,
+      { isColor, isNormal, anisotropy: 4 },
+      (tex) => {
+        uniformTex[key] = tex;
+        if (activeShader && activeShader.uniforms[key]) {
+          activeShader.uniforms[key].value = tex;
+        }
+        onMatSlot?.(tex);
+      }
+    );
+    uniformTex[key] = h.placeholder;
+    return h.placeholder;
+  };
+
+  mat.map = bindKTX2('uSandADiff', 'aerial_sand_diff_1k', true, false, (t) => { mat.map = t; });
+  mat.normalMap = bindKTX2('uSandANor', 'aerial_sand_nor_1k', false, true, (t) => { mat.normalMap = t; });
+  mat.roughnessMap = bindKTX2('uSandARough', 'aerial_sand_rough_1k', false, false, (t) => { mat.roughnessMap = t; });
+
+  bindKTX2('uSandBDiff', 'coast_sand_01_diff_1k', true, false);
+  bindKTX2('uSandBNor', 'coast_sand_01_nor_1k', false, true);
+  bindKTX2('uSandBRough', 'coast_sand_01_rough_1k', false, false);
+
+  bindKTX2('uRedDiff', 'cracked_red_ground_diff_1k', true, false);
+  bindKTX2('uRedNor', 'cracked_red_ground_nor_1k', false, true);
+  bindKTX2('uRedRough', 'cracked_red_ground_rough_1k', false, false);
+
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uSandADiff = { value: sandADiff };
-    shader.uniforms.uSandANor = { value: sandANor };
-    shader.uniforms.uSandARough = { value: sandARough };
-    shader.uniforms.uSandBDiff = { value: sandBDiff };
-    shader.uniforms.uSandBNor = { value: sandBNor };
-    shader.uniforms.uSandBRough = { value: sandBRough };
-    shader.uniforms.uRedDiff = { value: redDiff };
-    shader.uniforms.uRedNor = { value: redNor };
-    shader.uniforms.uRedRough = { value: redRough };
+    activeShader = shader;
+    for (const [k, tex] of Object.entries(uniformTex)) {
+      shader.uniforms[k] = { value: tex };
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace(

@@ -1,8 +1,20 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 let sharedKTX2Loader: KTX2Loader | null = null;
 const fallbackTextureLoader = new THREE.TextureLoader();
+
+/** Creates a GLTFLoader pre-configured with MeshoptDecoder for compressed GLBs */
+export function createGLTFLoader(): GLTFLoader {
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  if (sharedKTX2Loader) {
+    loader.setKTX2Loader(sharedKTX2Loader);
+  }
+  return loader;
+}
 
 /**
  * Initializes the shared KTX2 Basis Universal transcoder once per WebGLRenderer.

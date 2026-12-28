@@ -91,9 +91,16 @@ function saveBestTime(entry: BestTimeEntry): boolean {
   return isNewRecord;
 }
 
+export interface LoadProgressState {
+  percent: number;
+  label: string;
+  active: boolean;
+}
+
 export class DesertRacingEngine {
   private container: HTMLElement;
   private onTelemetry: (snap: TelemetrySnapshot) => void;
+  private onLoadProgress?: (progress: LoadProgressState) => void;
 
   private renderer!: THREE.WebGLRenderer;
   private composer!: EffectComposer;
@@ -175,14 +182,46 @@ export class DesertRacingEngine {
   private fpsSmoothed = 60;
   private disposed = false;
 
-  constructor(container: HTMLElement, onTelemetry: (snap: TelemetrySnapshot) => void) {
+  constructor(
+    container: HTMLElement,
+    onTelemetry: (snap: TelemetrySnapshot) => void,
+    onLoadProgress?: (progress: LoadProgressState) => void
+  ) {
     this.container = container;
     this.onTelemetry = onTelemetry;
+    this.onLoadProgress = onLoadProgress;
+  }
+
+  private reportProgress(percent: number, label: string, active = true) {
+    this.onLoadProgress?.({
+      percent: Math.max(0, Math.min(100, Math.round(percent))),
+      label,
+      active,
+    });
   }
 
   public async init(): Promise<MinimapPoint[]> {
+    this.reportProgress(8, 'Loading JoltPhysics WASM engine...', true);
+
+    // Track real asset downloads (GLBs, KTX2 textures, HDRIs) via Three.js DefaultLoadingManager
+    const mgr = THREE.DefaultLoadingManager;
+    mgr.onStart = (url, loaded, total) => {
+      const name = url.split('/').pop()?.split('?')[0] || 'asset';
+      const pct = total > 0 ? 30 + (loaded / total) * 68 : 35;
+      this.reportProgress(pct, `Loading ${name}...`, true);
+    };
+    mgr.onProgress = (url, loaded, total) => {
+      const name = url.split('/').pop()?.split('?')[0] || 'asset';
+      const pct = total > 0 ? 30 + (loaded / total) * 68 : 50;
+      this.reportProgress(pct, `Loading ${name} (${loaded}/${total})`, true);
+    };
+    mgr.onLoad = () => {
+      this.reportProgress(100, 'Ready', false);
+    };
+
     const jolt = await initJolt();
     if (this.disposed) return [];
+    this.reportProgress(28, `Building ${this.activeMap.name} circuit...`, true);
 
     // 1. Three.js Renderer + Correct sRGB Output + ACES Filmic Tone Mapping + Soft Directional Shadows
     THREE.ColorManagement.enabled = true;
@@ -421,15 +460,14 @@ export class DesertRacingEngine {
     const targetMapId = config.mapId ?? this.activeMap.id;
     this.config = { ...config, mapId: targetMapId };
     this.tireTracks?.reset();
+    this.phase = 'countdown';
+    this.countdownTimer = 3.2;
+    this.lastCountdownInt = 4;
     if (targetMapId !== this.activeMap.id) {
       this.loadMap(targetMapId);
     } else {
       this.spawnRacers(this.config);
     }
-
-    this.phase = 'countdown';
-    this.countdownTimer = 3.2;
-    this.lastCountdownInt = 4;
     this.raceTimeMs = 0;
     this.lapStartMs = 0;
     this.lap = 1;
@@ -616,7 +654,8 @@ export class DesertRacingEngine {
     );
     this.player.setHeadlightsEnabled(isNightMap);
 
-    if (cfg.mode === 'race') {
+    // Only spawn AI rival GLBs when actively entering a race (keeps initial menu boot to 1 car + 1 map!)
+    if (cfg.mode === 'race' && this.phase !== 'menu') {
       const aiColors = getDistinctAILiveryColors(cfg.vehicleId);
       const rivalSpecs = this.activeMap.track.aiRivals;
       rivalSpecs.forEach((r, idx) => {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGLTFLoader, loadKTX2Texture } from '../ktx2';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createRallyRoadTextures } from '../textures';
@@ -197,39 +197,59 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
   const roadHalfWidth = roadWidth * 0.5;
   const [centerX, centerZ] = terrainCenter;
 
-  // Real Poly Haven CC0 PBR Sandstone Rock Material for Mesas, Boulders & Canyon Arches
-  const texLoader = new THREE.TextureLoader();
-  const loadRockTex = (path: string, isColor: boolean, rx: number, ry: number) => {
-    const t = own(texLoader.load(path));
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(rx, ry);
-    t.anisotropy = 8;
-    t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    return t;
+  // Real Poly Haven CC0 PBR Sandstone Rock Material (KTX2 compressed) for Mesas, Boulders & Canyon Arches
+  const bindRockKTX2 = (
+    mat: THREE.MeshStandardMaterial,
+    rx: number,
+    ry: number
+  ) => {
+    const hDiff = own(loadKTX2Texture(
+      '/assets/textures/rock_boulder_dry_diff_1k.ktx2',
+      '/assets/textures/rock_boulder_dry_diff_1k.jpg',
+      { isColor: true, repeatX: rx, repeatY: ry, anisotropy: 4 },
+      (t) => { mat.map = t; mat.needsUpdate = true; }
+    ));
+    const hNor = own(loadKTX2Texture(
+      '/assets/textures/rock_boulder_dry_nor_1k.ktx2',
+      '/assets/textures/rock_boulder_dry_nor_1k.jpg',
+      { isColor: false, isNormal: true, repeatX: rx, repeatY: ry, anisotropy: 4 },
+      (t) => { mat.normalMap = t; mat.needsUpdate = true; }
+    ));
+    const hRough = own(loadKTX2Texture(
+      '/assets/textures/rock_boulder_dry_rough_1k.ktx2',
+      '/assets/textures/rock_boulder_dry_rough_1k.jpg',
+      { isColor: false, repeatX: rx, repeatY: ry, anisotropy: 4 },
+      (t) => { mat.roughnessMap = t; mat.needsUpdate = true; }
+    ));
+    const hAo = own(loadKTX2Texture(
+      '/assets/textures/rock_boulder_dry_ao_1k.ktx2',
+      '/assets/textures/rock_boulder_dry_ao_1k.jpg',
+      { isColor: false, repeatX: rx, repeatY: ry, anisotropy: 4 },
+      (t) => { mat.aoMap = t; mat.needsUpdate = true; }
+    ));
+    mat.map = hDiff.placeholder;
+    mat.normalMap = hNor.placeholder;
+    mat.roughnessMap = hRough.placeholder;
+    mat.aoMap = hAo.placeholder;
   };
+
   const rockMat = own(new THREE.MeshStandardMaterial({
     color: '#d99e7c',
-    map: loadRockTex('/assets/textures/rock_boulder_dry_diff_1k.jpg', true, 3, 2),
-    normalMap: loadRockTex('/assets/textures/rock_boulder_dry_nor_1k.jpg', false, 3, 2),
     normalScale: new THREE.Vector2(1.45, 1.45),
-    roughnessMap: loadRockTex('/assets/textures/rock_boulder_dry_rough_1k.jpg', false, 3, 2),
     roughness: 1.0,
-    aoMap: loadRockTex('/assets/textures/rock_boulder_dry_ao_1k.jpg', false, 3, 2),
     aoMapIntensity: 0.88,
     metalness: 0.03,
   }));
+  bindRockKTX2(rockMat, 3, 2);
+
   const boulderMat = own(new THREE.MeshStandardMaterial({
     color: '#cc8f6c',
-    map: loadRockTex('/assets/textures/rock_boulder_dry_diff_1k.jpg', true, 1.5, 1.5),
-    normalMap: loadRockTex('/assets/textures/rock_boulder_dry_nor_1k.jpg', false, 1.5, 1.5),
     normalScale: new THREE.Vector2(1.55, 1.55),
-    roughnessMap: loadRockTex('/assets/textures/rock_boulder_dry_rough_1k.jpg', false, 1.5, 1.5),
     roughness: 1.0,
-    aoMap: loadRockTex('/assets/textures/rock_boulder_dry_ao_1k.jpg', false, 1.5, 1.5),
     aoMapIntensity: 0.9,
     metalness: 0.03,
   }));
+  bindRockKTX2(boulderMat, 1.5, 1.5);
 
   const volumetricMat = own(createVolumetricShaftMaterial());
   const shaftGeo = own(new THREE.CylinderGeometry(3.5, 11.5, 52, 12, 1, true));
@@ -652,7 +672,7 @@ function buildDesertOasis(
     else palmTransformsB.push(dummy.matrix.clone());
   }
 
-  const gltfLoader = new GLTFLoader();
+  const gltfLoader = createGLTFLoader();
   gltfLoader
     .loadAsync('/assets/props/palm_trees.glb')
     .then((gltf) => {

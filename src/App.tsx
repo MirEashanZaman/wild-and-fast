@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { DesertRacingEngine, loadBestTimes, loadSavedMotionBlur, loadSavedQuality } from './game/engine';
+import {
+  DesertRacingEngine,
+  loadBestTimes,
+  loadSavedMotionBlur,
+  loadSavedQuality,
+  type LoadProgressState,
+} from './game/engine';
 import { DEFAULT_MAP_ID, getMapVehicles } from './game/maps';
 import type {
   BestTimeEntry,
@@ -57,6 +63,11 @@ export function App() {
 
   const [ready, setReady] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
+  const [loadProgress, setLoadProgress] = useState<LoadProgressState>({
+    percent: 5,
+    label: 'Starting engine...',
+    active: true,
+  });
   const [minimapPoints, setMinimapPoints] = useState<MinimapPoint[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [bestTimes, setBestTimes] = useState<BestTimeEntry[]>(() => loadBestTimes());
@@ -72,9 +83,15 @@ export function App() {
     if (!el) return;
 
     let cancelled = false;
-    const engine = new DesertRacingEngine(el, (snap) => {
-      if (!cancelled) setTelemetry(snap);
-    });
+    const engine = new DesertRacingEngine(
+      el,
+      (snap) => {
+        if (!cancelled) setTelemetry(snap);
+      },
+      (prog) => {
+        if (!cancelled) setLoadProgress(prog);
+      }
+    );
     engineRef.current = engine;
 
     engine
@@ -151,12 +168,34 @@ export function App() {
             </div>
           ) : (
             <>
-              <div className="mt-3 h-1 w-48 overflow-hidden rounded-full bg-white/10">
-                <div className="hud-accent-stripe h-full w-2/3 animate-pulse rounded-full" />
+              <div className="mt-4 h-2 w-64 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="hud-accent-stripe h-full rounded-full transition-all duration-200"
+                  style={{ width: `${Math.max(6, loadProgress.percent)}%` }}
+                />
               </div>
-              <p className="mt-2 text-xs text-amber-100/60">Initializing JoltPhysics 3D &amp; World Circuit...</p>
+              <div className="mt-2 flex items-center gap-2 text-xs text-amber-100/75">
+                <span className="font-mono font-bold text-amber-400">{loadProgress.percent}%</span>
+                <span>{loadProgress.label}</span>
+              </div>
             </>
           )}
+        </div>
+      )}
+
+      {/* Non-blocking live asset progress bar when switching maps or streaming vehicles */}
+      {ready && loadProgress.active && loadProgress.percent < 100 && (
+        <div className="pointer-events-none fixed top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-amber-400/30 bg-black/75 px-4 py-1.5 backdrop-blur-md">
+          <div className="flex items-center gap-3 text-[11px] text-amber-100/90">
+            <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/15">
+              <div
+                className="hud-accent-stripe h-full rounded-full transition-all duration-150"
+                style={{ width: `${Math.max(8, loadProgress.percent)}%` }}
+              />
+            </div>
+            <span className="font-mono font-semibold text-amber-400">{loadProgress.percent}%</span>
+            <span className="max-w-[200px] truncate">{loadProgress.label}</span>
+          </div>
         </div>
       )}
 

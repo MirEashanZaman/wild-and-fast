@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createGLTFLoader } from '../ktx2';
 import { applySubsurfaceScattering } from '../shaders';
 
 export interface GLBInstanceOptions {
@@ -29,7 +29,7 @@ export function mountInstancedGLBProp(
 ): void {
   if (matrices.length === 0) return;
 
-  const loader = new GLTFLoader();
+  const loader = createGLTFLoader();
   loader
     .loadAsync(url)
     .then((gltf) => {
