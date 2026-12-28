@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
-import { applySubsurfaceScattering } from '../shaders';
+import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -310,6 +310,7 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     trackDisposable,
   } = ctx;
 
+  let disposed = false;
   const localDisposables: { dispose: () => void }[] = [];
   const own = <T extends { dispose: () => void }>(r: T): T => {
     localDisposables.push(r);
@@ -400,14 +401,13 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
   const minTrackCorridor =
     roadHalfWidth + maxShoulder + limitsConfig.rockClearanceBufferMeters + 3.0;
 
-  const barnWallMats: THREE.Matrix4[] = [];
-  const barnRoofMats: THREE.Matrix4[] = [];
+  const barnMats: THREE.Matrix4[] = [];
   const hayMats: THREE.Matrix4[] = [];
   const treeMatrices: THREE.Matrix4[] = [];
 
-  // Place 14 farmhouses / red barns around the rolling fields
+  // Place 14 realistic old wooden barns around the rolling fields
   for (let i = 0; i < 36; i++) {
-    if (barnWallMats.length >= 14) break;
+    if (barnMats.length >= 14) break;
     const bx = centerX + (seededRand() - 0.5) * 480;
     const bz = centerZ + (seededRand() - 0.5) * 440;
     const { dist } = getClosestSample(bx, bz);
@@ -417,17 +417,11 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     const yaw = seededRand() * Math.PI * 2;
     const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
 
-    dummy.position.set(bx, by + 3.6, bz);
+    dummy.position.set(bx, by - 0.15, bz);
     dummy.quaternion.copy(q);
-    dummy.scale.set(11, 7.2, 15);
+    dummy.scale.setScalar(0.95 + seededRand() * 0.25);
     dummy.updateMatrix();
-    barnWallMats.push(dummy.matrix.clone());
-
-    dummy.position.set(bx, by + 9.2, bz);
-    dummy.quaternion.copy(q);
-    dummy.scale.set(12.2, 4.2, 16.0);
-    dummy.updateMatrix();
-    barnRoofMats.push(dummy.matrix.clone());
+    barnMats.push(dummy.matrix.clone());
 
     addBoxCollider(bx, by + 3.6, bz, 5.5, 3.6, 7.5, yaw, 'building');
   }
@@ -460,23 +454,20 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     }
   }
 
-  if (barnWallMats.length > 0) {
-    const barnWallMat = own(new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.85 }));
-    const roofGeo = own(new THREE.ConeGeometry(0.75, 1.0, 4));
-    roofGeo.rotateY(Math.PI / 4);
-    const roofMat = own(new THREE.MeshStandardMaterial({ color: '#3f3f46', roughness: 0.78 }));
-
-    const wInst = new THREE.InstancedMesh(unitBox, barnWallMat, barnWallMats.length);
-    wInst.castShadow = true;
-    wInst.receiveShadow = true;
-    barnWallMats.forEach((m, idx) => wInst.setMatrixAt(idx, m));
-    wInst.instanceMatrix.needsUpdate = true;
-
-    const rInst = new THREE.InstancedMesh(roofGeo, roofMat, barnRoofMats.length);
-    rInst.castShadow = true;
-    barnRoofMats.forEach((m, idx) => rInst.setMatrixAt(idx, m));
-    rInst.instanceMatrix.needsUpdate = true;
-    group.add(wInst, rInst);
+  // Realistic instanced Old Wooden Barns (Sketchfab CC-BY 4.0)
+  if (barnMats.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/wooden_barn.glb',
+      group,
+      barnMats,
+      {
+        targetHeight: 10.5,
+        castShadow: true,
+        receiveShadow: true,
+      },
+      () => disposed,
+      own
+    );
   }
 
   if (hayMats.length > 0) {
@@ -490,37 +481,27 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     group.add(hInst);
   }
 
+  // Realistic instanced Countryside Oak Trees (Sketchfab CC-BY 4.0, merged to 2 draw calls!)
   if (treeMatrices.length > 0) {
-    const trunkGeo = own(new THREE.CylinderGeometry(0.28, 0.44, 4.0, 7));
-    trunkGeo.translate(0, 2.0, 0);
-    const trunkMat = own(new THREE.MeshStandardMaterial({ color: '#5c4028', roughness: 0.92 }));
-
-    const canopyGeo = own(new THREE.IcosahedronGeometry(2.8, 1));
-    canopyGeo.translate(0, 5.4, 0);
-    const canopyMat = own(applySubsurfaceScattering(
-      new THREE.MeshStandardMaterial({ color: '#2d6a3e', roughness: 0.86 }),
-      '#a3e635',
-      0.52,
-      0.28
-    ));
-
-    const tInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeMatrices.length);
-    const cInst = new THREE.InstancedMesh(canopyGeo, canopyMat, treeMatrices.length);
-    tInst.castShadow = true;
-    cInst.castShadow = true;
-    cInst.receiveShadow = true;
-    treeMatrices.forEach((m, idx) => {
-      tInst.setMatrixAt(idx, m);
-      cInst.setMatrixAt(idx, m);
-    });
-    tInst.instanceMatrix.needsUpdate = true;
-    cInst.instanceMatrix.needsUpdate = true;
-    group.add(tInst, cInst);
+    mountInstancedGLBProp(
+      '/assets/props/oak_tree.glb',
+      group,
+      treeMatrices,
+      {
+        targetHeight: 12.0,
+        castShadow: true,
+        receiveShadow: true,
+        foliageSssColor: '#a3e635',
+      },
+      () => disposed,
+      own
+    );
   }
 
   return {
     lightShafts: [],
     dispose: () => {
+      disposed = true;
       for (const r of localDisposables) {
         r.dispose();
       }
