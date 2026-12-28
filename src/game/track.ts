@@ -8,6 +8,7 @@ import {
   createCheckeredBannerTexture,
   createCheckpointBannerTexture,
 } from './textures';
+import { loadKTX2Texture } from './ktx2';
 import { ensureAOChannel } from './shaders';
 import {
   DESERT_MAP_CONFIG,
@@ -567,9 +568,9 @@ function buildStartGantry(
 ) {
   const group = new THREE.Group();
   const pillarMat = own(new THREE.MeshStandardMaterial({
-    color: isAlpine ? '#4a3525' : '#27272a',
-    metalness: isAlpine ? 0.12 : 0.6,
-    roughness: isAlpine ? 0.78 : 0.35,
+    color: isAlpine ? '#593d2b' : '#27272a',
+    metalness: isAlpine ? 0.08 : 0.6,
+    roughness: isAlpine ? 0.84 : 0.35,
   }));
   const accentMat = own(new THREE.MeshStandardMaterial({
     color: isAlpine ? '#38bdf8' : '#f59e0b',
@@ -578,13 +579,61 @@ function buildStartGantry(
     roughness: 0.25,
   }));
 
-  const pillarGeo = own(new THREE.BoxGeometry(0.9, 9.5, 0.9));
-  const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
-  leftPillar.position.set(-halfW, 4.75, 0);
-  leftPillar.castShadow = true;
-  const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
-  rightPillar.position.set(halfW, 4.75, 0);
-  rightPillar.castShadow = true;
+  if (isAlpine) {
+    // Realistic Alpine timber log columns on photoscanned KTX2 granite plinths with diagonal knee braces
+    const stoneMat = own(new THREE.MeshStandardMaterial({
+      roughness: 1.0,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      aoMapIntensity: 0.9,
+      metalness: 0.04,
+    }));
+    const hDiff = own(loadKTX2Texture('/assets/textures/snow/rock_face_03_diff_1k.ktx2', '/assets/textures/snow/rock_face_03_diff_1k.jpg', { isColor: true, repeatX: 1, repeatY: 1 }, (t) => { stoneMat.map = t; stoneMat.needsUpdate = true; }));
+    const hNor = own(loadKTX2Texture('/assets/textures/snow/rock_face_03_nor_1k.ktx2', '/assets/textures/snow/rock_face_03_nor_1k.jpg', { isColor: false, isNormal: true }, (t) => { stoneMat.normalMap = t; stoneMat.needsUpdate = true; }));
+    const hRough = own(loadKTX2Texture('/assets/textures/snow/rock_face_03_rough_1k.ktx2', '/assets/textures/snow/rock_face_03_rough_1k.jpg', { isColor: false }, (t) => { stoneMat.roughnessMap = t; stoneMat.needsUpdate = true; }));
+    const hAo = own(loadKTX2Texture('/assets/textures/snow/rock_face_03_ao_1k.ktx2', '/assets/textures/snow/rock_face_03_ao_1k.jpg', { isColor: false }, (t) => { stoneMat.aoMap = t; stoneMat.needsUpdate = true; }));
+    stoneMat.map = hDiff.placeholder;
+    stoneMat.normalMap = hNor.placeholder;
+    stoneMat.roughnessMap = hRough.placeholder;
+    stoneMat.aoMap = hAo.placeholder;
+
+    const plinthGeo = own(new THREE.CylinderGeometry(0.68, 0.88, 1.8, 8));
+    ensureAOChannel(plinthGeo);
+    const logGeo = own(new THREE.CylinderGeometry(0.32, 0.38, 8.2, 8));
+    const braceGeo = own(new THREE.CylinderGeometry(0.16, 0.16, 2.8, 6));
+    const steelCollarMat = own(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.4, metalness: 0.78 }));
+    const collarGeo = own(new THREE.CylinderGeometry(0.42, 0.42, 0.28, 8));
+
+    for (const side of [-1, 1]) {
+      const xPos = side * halfW;
+      const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+      plinth.position.set(xPos, 0.9, 0);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+
+      const log = new THREE.Mesh(logGeo, pillarMat);
+      log.position.set(xPos, 5.6, 0);
+      log.castShadow = true;
+
+      const collar = new THREE.Mesh(collarGeo, steelCollarMat);
+      collar.position.set(xPos, 1.85, 0);
+
+      const brace = new THREE.Mesh(braceGeo, pillarMat);
+      brace.position.set(xPos - side * 0.95, 7.1, 0);
+      brace.rotation.z = side * 0.68;
+      brace.castShadow = true;
+
+      group.add(plinth, log, collar, brace);
+    }
+  } else {
+    const pillarGeo = own(new THREE.BoxGeometry(0.9, 9.5, 0.9));
+    const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
+    leftPillar.position.set(-halfW, 4.75, 0);
+    leftPillar.castShadow = true;
+    const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
+    rightPillar.position.set(halfW, 4.75, 0);
+    rightPillar.castShadow = true;
+    group.add(leftPillar, rightPillar);
+  }
 
   const bannerTex = own(isAlpine ? createAlpineCheckeredBannerTexture() : createCheckeredBannerTexture());
   const bannerGeo = own(new THREE.BoxGeometry(halfW * 2 + 1.4, 2.2, 0.6));
@@ -609,7 +658,7 @@ function buildStartGantry(
     group.add(snowCap);
   }
 
-  group.add(leftPillar, rightPillar, banner, topBar);
+  group.add(banner, topBar);
   group.position.copy(pos);
   group.lookAt(pos.clone().add(tan));
   parent.add(group);
@@ -644,14 +693,18 @@ function buildCheckpointGate(
 
   if (index !== 0) {
     const pillarH = 7.4;
-    const strutGeo = own(new THREE.CylinderGeometry(0.11, 0.11, pillarH, 6));
-    const braceGeo = own(new THREE.BoxGeometry(0.1, 0.1, 1.05));
-    const baseGeo = own(new THREE.BoxGeometry(1.15, 0.95, 1.55));
+    const strutGeo = own(new THREE.CylinderGeometry(isAlpine ? 0.16 : 0.11, isAlpine ? 0.20 : 0.11, pillarH, 8));
+    const braceGeo = own(new THREE.BoxGeometry(0.12, 0.12, 1.05));
+    const baseGeo = own(
+      isAlpine
+        ? new THREE.CylinderGeometry(0.58, 0.74, 1.15, 8)
+        : new THREE.BoxGeometry(1.15, 0.95, 1.55)
+    );
 
     for (const side of [-1, 1]) {
       const xPos = side * halfW;
       const base = new THREE.Mesh(baseGeo, baseMat);
-      base.position.set(xPos, 0.47, 0);
+      base.position.set(xPos, isAlpine ? 0.56 : 0.47, 0);
       base.castShadow = true;
       base.receiveShadow = true;
       gateMesh.add(base);
