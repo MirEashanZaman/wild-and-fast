@@ -105,6 +105,7 @@ export interface MapSceneryContext {
 
 export interface MapSceneryResult {
   lightShafts: THREE.Mesh[];
+  setPlanarReflectionsEnabled?: (enabled: boolean) => void;
   updateShaders?: (timeSec: number) => void;
   dispose: () => void;
 }
