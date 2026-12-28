@@ -59,6 +59,7 @@ export interface DesertTrack {
   setActiveCheckpoint: (idx: number) => void;
   setLightShaftsSunDirection: (sunDir: THREE.Vector3) => void;
   setLightShaftsVisible: (visible: boolean) => void;
+  setPlanarReflectionsEnabled: (enabled: boolean) => void;
   toggleDebugOverlay: () => boolean;
   updateShaders: (timeSec: number) => void;
   dispose: (scene: THREE.Scene, world: JoltPhysicsWorld) => void;
@@ -454,6 +455,10 @@ export function buildTrack(
     }
   };
 
+  const setPlanarReflectionsEnabled = (enabled: boolean) => {
+    sceneryResult.setPlanarReflectionsEnabled?.(enabled);
+  };
+
   // Automatic runtime clearance audit
   for (const obs of obstacles) {
     if (obs.kind === 'gate') continue;
@@ -533,6 +538,7 @@ export function buildTrack(
     setActiveCheckpoint,
     setLightShaftsSunDirection,
     setLightShaftsVisible,
+    setPlanarReflectionsEnabled,
     toggleDebugOverlay,
     updateShaders,
     dispose,
