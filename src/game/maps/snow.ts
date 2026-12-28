@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
-import { ensureAOChannel } from '../shaders';
+import { applySubsurfaceScattering, ensureAOChannel } from '../shaders';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -391,8 +391,18 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
 
   if (pineMatrices.length > 0) {
     const trunkMat = own(new THREE.MeshStandardMaterial({ color: '#4a3525', roughness: 0.92 }));
-    const needleMat = own(new THREE.MeshStandardMaterial({ color: '#1b4332', roughness: 0.86 }));
-    const snowCapMat = own(new THREE.MeshStandardMaterial({ color: '#e8f4fc', roughness: 0.82 }));
+    const needleMat = own(applySubsurfaceScattering(
+      new THREE.MeshStandardMaterial({ color: '#1b4332', roughness: 0.86 }),
+      '#52b788',
+      0.42,
+      0.22
+    ));
+    const snowCapMat = own(applySubsurfaceScattering(
+      new THREE.MeshStandardMaterial({ color: '#e8f4fc', roughness: 0.82 }),
+      '#bae6fd',
+      0.32,
+      0.2
+    ));
 
     const trunkGeo = own(new THREE.CylinderGeometry(0.24, 0.42, 3.4, 7));
     trunkGeo.translate(0, 1.7, 0);
