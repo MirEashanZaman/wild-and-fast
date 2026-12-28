@@ -310,6 +310,73 @@ export function createWaterCausticsMaterial(): THREE.ShaderMaterial {
   });
 }
 
+/**
+ * Subsurface Scattering + Subsurface Shadow terminator injection for organic foliage & fabric:
+ * - View-dependent sunlit backlit translucency (light passing through leaves, cacti, pine needles, flags)
+ * - Warm wrap-lighting subsurface shadow along the light-to-shadow terminator (zero extra draw calls!)
+ */
+export function applySubsurfaceScattering<T extends THREE.MeshStandardMaterial>(
+  mat: T,
+  sssColorHex: string,
+  strength = 0.55,
+  wrapStrength = 0.32
+): T {
+  const sssColor = new THREE.Color(sssColorHex);
+  const prevCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    prevCompile?.(shader, renderer);
+    shader.uniforms.uSssColor = { value: sssColor };
+    shader.uniforms.uSssSunDir = { value: DESERT_SUN_DIR };
+    shader.uniforms.uSssStrength = { value: strength };
+    shader.uniforms.uSssWrap = { value: wrapStrength };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSssWorldNormal;
+        varying vec3 vSssWorldPos;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vSssWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vSssWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uSssColor;
+        uniform vec3 uSssSunDir;
+        uniform float uSssStrength;
+        uniform float uSssWrap;
+        varying vec3 vSssWorldNormal;
+        varying vec3 vSssWorldPos;`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 sssN = normalize(vSssWorldNormal);
+        vec3 sssV = normalize(cameraPosition - vSssWorldPos);
+        vec3 sssL = normalize(uSssSunDir);
+        // Backlit translucent transmission through leaves / fabric
+        vec3 scatterDir = normalize(sssL + sssN * 0.45);
+        float backScatter = pow(clamp(dot(sssV, -scatterDir), 0.0, 1.0), 3.0);
+        // Soft warm subsurface shadow wrap along the light/shadow boundary
+        float ndl = dot(sssN, sssL);
+        float wrapBand = clamp((ndl + 0.48) / 1.48, 0.0, 1.0) * (1.0 - max(ndl, 0.0));
+        gl_FragColor.rgb += uSssColor * (backScatter * uSssStrength + wrapBand * uSssWrap);
+        #include <dithering_fragment>
+        `
+      );
+  };
+  mat.customProgramCacheKey = () => `sss-${sssColorHex}-${strength}-${wrapStrength}`;
+  mat.needsUpdate = true;
+  return mat;
+}
+
 /** Ensures geometry has a uv1 channel so Three.js aoMap renders properly */
 export function ensureAOChannel(geo: THREE.BufferGeometry) {
   if (!geo.attributes.uv1 && geo.attributes.uv) {
