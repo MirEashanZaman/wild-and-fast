@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { tileableFBM } from '../textures';
+import { buildNormalMapFromHeight, tileableFBM } from '../textures';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -107,13 +107,14 @@ function createFarmlandTerrainTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createDirtRoadTexture(): THREE.CanvasTexture {
+function createDirtRoadTextures(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -125,6 +126,7 @@ function createDirtRoadTexture(): THREE.CanvasTexture {
       const rutL = Math.exp(-Math.pow((u - 0.29) / 0.085, 2));
       const rutR = Math.exp(-Math.pow((u - 0.71) / 0.085, 2));
       const rut = Math.max(rutL, rutR);
+      heights[y * size + x] = 0.58 - rut * 0.34 + (fbm - 0.5) * 0.2 + (pebbles - 0.5) * 0.16;
 
       // Center grassy crown on rural dirt lane
       const grassCrown = Math.exp(-Math.pow((u - 0.5) / 0.075, 2)) * 0.45 * (fbm > 0.42 ? 1 : 0);
@@ -151,13 +153,21 @@ function createDirtRoadTexture(): THREE.CanvasTexture {
     }
   }
   ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 120);
-  tex.anisotropy = 8;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const normalC = buildNormalMapFromHeight(heights, size, 3.8);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(1, 120);
+  map.anisotropy = 8;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const normalMap = new THREE.CanvasTexture(normalC);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(1, 120);
+  normalMap.anisotropy = 8;
+  return { map, normalMap };
 }
 
 export const RURAL_MAP_CONFIG: MapConfig = {
@@ -236,9 +246,11 @@ export const RURAL_MAP_CONFIG: MapConfig = {
       };
     },
     createRoadMaterial: () => {
-      const tex = createDirtRoadTexture();
+      const { map, normalMap } = createDirtRoadTextures();
       const mat = new THREE.MeshStandardMaterial({
-        map: tex,
+        map,
+        normalMap,
+        normalScale: new THREE.Vector2(1.4, 1.4),
         roughness: 0.88,
         metalness: 0.02,
         transparent: true,
@@ -250,7 +262,8 @@ export const RURAL_MAP_CONFIG: MapConfig = {
       return {
         material: mat,
         dispose: () => {
-          tex.dispose();
+          map.dispose();
+          normalMap.dispose();
           mat.dispose();
         },
       };
