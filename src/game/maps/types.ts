@@ -122,6 +122,7 @@ export interface MapConfig {
     roadWidth: number;
     checkpointCount: number;
     boostPadTs: number[];
+    gateTheme?: 'default' | 'alpine';
     terrainSize: number;
     terrainSegs: number;
     terrainCenter: [number, number];
@@ -157,6 +158,8 @@ export interface MapConfig {
       saturation: number;
       vignette: number;
       heatStrength: { low: number; medium: number; high: number };
+      shadowTint?: [number, number, number];
+      highlightTint?: [number, number, number];
     };
   };
   ground: {
