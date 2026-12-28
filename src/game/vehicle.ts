@@ -13,6 +13,9 @@ const PLAYER_LIVERY_TINTS: Record<VehicleId, string> = {
   'dune-viper': '#f59e0b', // Mojave Gold
   'baja-titan': '#dc2626', // Baja Crimson
   'mirage-gt': '#06b6d4',  // Dakar Cyan
+  'frost-rally': '#0284c7', // Alpine WRC Blue
+  'glacier-truck': '#f97316', // Arctic Rescue Orange
+  'polar-subie': '#2563eb', // Nordic Cobalt
 };
 
 const ALL_AI_LIVERY_TINTS = ['#22c55e', '#3b82f6', '#a855f7', '#f97316', '#dc2626', '#f59e0b'];
@@ -189,8 +192,8 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const isTruck = spec.id === 'baja-titan';
-  const targetLength = isTruck ? 4.65 : spec.id === 'mirage-gt' ? 4.25 : 4.42;
+  const isTruck = spec.mass >= 1450;
+  const targetLength = isTruck ? 4.68 : spec.mass <= 1130 ? 4.24 : 4.42;
   const paintTint = new THREE.Color(liveryTintHex ?? PLAYER_LIVERY_TINTS[spec.id]);
 
   let isDisposed = false;
@@ -680,7 +683,7 @@ export class PlayerVehicle {
     const yaw = Math.atan2(flatTan.x, flatTan.z);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
 
-    const isTruck = this.spec.id === 'baja-titan';
+    const isTruck = this.spec.mass >= 1450;
     const halfW = isTruck ? 1.0 : 0.92;
     const halfH = 0.36;
     const halfL = isTruck ? 2.2 : 2.02;
@@ -740,9 +743,9 @@ export class PlayerVehicle {
     vehicleSettings.mMaxPitchRollAngle = 1.1; // ~63 deg max pitch/roll
 
     const controllerSettings = new j.WheeledVehicleControllerSettings();
-    // Real engine torque & RPM curve tuned to each desert racer class
+    // Real engine torque scaled directly from each car's engineForce & mass so every car feels distinct
     const engine = controllerSettings.mEngine;
-    engine.mMaxTorque = isTruck ? 1220 : this.spec.id === 'mirage-gt' ? 1140 : 1080;
+    engine.mMaxTorque = Math.round(this.spec.engineForce * 0.22);
     engine.mMinRPM = 1000;
     engine.mMaxRPM = 7400;
     engine.mInertia = 0.42;
@@ -893,7 +896,13 @@ export class PlayerVehicle {
     j.destroy(imp);
   }
 
-  public stepPhysics(input: VehicleInput, dt: number, allowDrive: boolean, sandDrag = 0) {
+  public stepPhysics(
+    input: VehicleInput,
+    dt: number,
+    allowDrive: boolean,
+    sandDrag = 0,
+    surfaceGrip = 1.0
+  ) {
     const j = this.world.jolt;
     const bi = this.world.bodyInterface;
 
@@ -1002,24 +1011,45 @@ export class PlayerVehicle {
     // Jolt convention: +inRight turns right, so pass -this.currentSteer (+1 left -> -1 right)
     this.controller.SetDriverInput(forwardInput, -this.currentSteer, brakeInput, handbrakeInput);
 
-    // Smooth responsive steering yaw-assist + controlled rally power-slide drift physics
+    // Smooth responsive steering yaw-assist + controlled rally power-slide + low-grip ice/mud surface response
     if (allowDrive && this.groundedWheels >= 2 && Math.abs(this.forwardSpeedMs) > 2.5) {
       const dirSign = this.forwardSpeedMs >= 0 ? 1 : -1;
       const curAng = this.body.GetAngularVelocity();
       const speedTurnScale = THREE.MathUtils.clamp(Math.abs(this.forwardSpeedMs) / 14, 0.25, 1.0);
-      const steerAuth = this.currentSteer * dirSign * speedTurnScale;
+      // Scale turn authority by each car's handling stat and current surface grip (ice = slippery!)
+      const handlingScale = THREE.MathUtils.clamp(this.spec.stats.handling / 88, 0.82, 1.12);
+      const gripFactor = THREE.MathUtils.clamp(surfaceGrip, 0.35, 1.15);
+      const steerAuth = this.currentSteer * dirSign * speedTurnScale * handlingScale;
 
-      // Target yaw rate blends normal responsive cornering with smooth drift rotation
-      const normalYawTarget = steerAuth * STEERING_CONFIG.turnYawAssist;
+      const normalYawTarget = steerAuth * STEERING_CONFIG.turnYawAssist * (0.55 + 0.45 * gripFactor);
       const driftYawTarget = steerAuth * STEERING_CONFIG.driftYawRate;
       const targetYawRate = THREE.MathUtils.lerp(normalYawTarget, driftYawTarget, this.driftBlend);
 
-      const yawSmooth = 1 - Math.exp(-(this.driftBlend > 0.1 ? 6.5 : 8.5) * dt);
+      const yawSmooth = 1 - Math.exp(-(this.driftBlend > 0.1 ? 6.5 : 8.5 * gripFactor) * dt);
       const nextYawRate = THREE.MathUtils.lerp(curAng.GetY(), targetYawRate, yawSmooth);
 
       const newAng = new j.Vec3(curAng.GetX(), nextYawRate, curAng.GetZ());
       bi.SetAngularVelocity(this.bodyId, newAng);
       j.destroy(newAng);
+
+      // Low-grip ice patch slide: reduces lateral velocity damping so car visibly glides on ice
+      if (gripFactor < 0.65 && Math.abs(this.currentSteer) > 0.08 && this.forwardSpeedMs > 7.0) {
+        const iceSlide = (1.0 - gripFactor) * 0.45;
+        const horizSpeed = Math.hypot(velVec.x, velVec.z);
+        const iceSlip = THREE.MathUtils.clamp(this.currentSteer * 0.44 * iceSlide, -0.38, 0.38);
+        const cI = Math.cos(iceSlip);
+        const sI = Math.sin(iceSlip);
+        const ix = forwardVec.x * cI + rightVec.x * sI;
+        const iz = forwardVec.z * cI + rightVec.z * sI;
+        const iceAlpha = 1 - Math.exp(-3.2 * dt);
+        const iceVel = new j.Vec3(
+          THREE.MathUtils.lerp(velVec.x, ix * horizSpeed, iceAlpha),
+          velVec.y,
+          THREE.MathUtils.lerp(velVec.z, iz * horizSpeed, iceAlpha)
+        );
+        bi.SetLinearVelocity(this.bodyId, iceVel);
+        j.destroy(iceVel);
+      }
 
       // Smooth rally drift slide: preserve speed through the slide & blend controlled sideways slip
       if (this.driftBlend > 0.05 && this.forwardSpeedMs > 6.0) {
@@ -1316,7 +1346,7 @@ export class AIRacer {
     this.meshBundle = buildCarMesh(this.spec, liveryTintHex ?? color);
     scene.add(this.meshBundle.root);
 
-    const isTruck = vehicleId === 'baja-titan';
+    const isTruck = this.spec.mass >= 1450;
     const trackHalf = isTruck ? 1.08 : 1.01;
     const frontZ = isTruck ? 1.54 : 1.44;
     const rearZ = isTruck ? -1.46 : -1.36;
