@@ -397,6 +397,7 @@ export function ensureAOChannel(geo: THREE.BufferGeometry) {
 export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial {
   let activeShader: THREE.WebGLProgramParametersWithUniforms | null = null;
   const uniformTex: Record<string, THREE.Texture> = {};
+  const handles: { dispose: () => void }[] = [];
 
   const mat = new THREE.MeshStandardMaterial({
     normalScale: new THREE.Vector2(1.15, 1.15),
@@ -423,8 +424,14 @@ export function createBlendedDesertTerrainMaterial(): THREE.MeshStandardMaterial
         onMatSlot?.(tex);
       }
     );
+    handles.push(h);
     uniformTex[key] = h.placeholder;
     return h.placeholder;
+  };
+
+  mat.userData.disposeKTX2 = () => {
+    for (const h of handles) h.dispose();
+    handles.length = 0;
   };
 
   mat.map = bindKTX2('uSandADiff', 'aerial_sand_diff_1k', true, false, (t) => { mat.map = t; });

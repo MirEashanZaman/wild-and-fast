@@ -318,6 +318,11 @@ export class DesertRacingEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
 
+    // Guarantee strictly one animation loop is running
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
     this.lastTime = performance.now();
     this.emitTelemetry();
     this.loop(this.lastTime);
@@ -574,14 +579,25 @@ export class DesertRacingEngine {
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
 
-    // Scale shadow map cost: 512 (Low) / 1024 (Med) / 2048 (High)
+    // Scale shadow map cost & frustum: 512/22m (Low) / 1024/32m (Med) / 2048/36m (High)
     const shadowRes = preset === 'low' ? 512 : preset === 'medium' ? 1024 : 2048;
+    const shadowD = preset === 'low' ? 22 : preset === 'medium' ? 32 : 36;
     if (this.sunLight.shadow.mapSize.width !== shadowRes) {
       this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
+    if (this.sunLight.shadow.camera.right !== shadowD) {
+      this.sunLight.shadow.camera.left = -shadowD;
+      this.sunLight.shadow.camera.right = shadowD;
+      this.sunLight.shadow.camera.top = shadowD;
+      this.sunLight.shadow.camera.bottom = -shadowD;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
     this.sunLight.shadow.radius = preset === 'low' ? 1.5 : preset === 'medium' ? 2.2 : 3.2;
+    for (const ai of this.aiRacers) {
+      ai.setCastShadow(preset !== 'low');
+    }
 
     this.bloomPass.enabled = preset !== 'low';
     this.bloomPass.strength = preset === 'high' ? 0.28 : 0.20;
@@ -675,6 +691,7 @@ export class DesertRacingEngine {
           liveryColor
         );
         ai.setHeadlightsEnabled(isNightMap);
+        ai.setCastShadow(this.quality !== 'low');
         this.aiRacers.push(ai);
       });
     }
@@ -732,6 +749,17 @@ export class DesertRacingEngine {
         this.renderer.render(this.scene, this.camera);
       }
     }
+
+    // Expose live renderer metrics (draw calls, triangles, geometries, textures) on window.__WILD_PERF__
+    (window as unknown as Record<string, unknown>).__WILD_PERF__ = {
+      map: this.activeMap.id,
+      quality: this.quality,
+      fps: Math.round(this.fpsSmoothed),
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+    };
 
     // Expose live render stats (draw calls & triangles) for inspection
     (window as unknown as Record<string, unknown>).__WILD_FAST_STATS__ = {

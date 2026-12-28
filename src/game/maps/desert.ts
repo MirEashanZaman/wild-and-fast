@@ -109,9 +109,7 @@ export const DESERT_MAP_CONFIG: MapConfig = {
       return {
         material: mat,
         dispose: () => {
-          mat.map?.dispose();
-          mat.normalMap?.dispose();
-          mat.roughnessMap?.dispose();
+          (mat.userData.disposeKTX2 as (() => void) | undefined)?.();
           mat.dispose();
         },
       };

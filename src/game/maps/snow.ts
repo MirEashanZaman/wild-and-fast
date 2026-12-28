@@ -1033,8 +1033,8 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   }
 
   let lastLodUpdateSec = -1;
-  const PINE_LOD_DIST_SQ = 125 * 125;
-  const ROCK_LOD_DIST_SQ = 110 * 110;
+  const PINE_LOD_DIST_SQ = 85 * 85;
+  const ROCK_LOD_DIST_SQ = 80 * 80;
 
   return {
     lightShafts,

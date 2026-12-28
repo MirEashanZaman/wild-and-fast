@@ -1092,6 +1092,14 @@ export class PlayerVehicle {
     this.meshBundle.neonUnderglow.visible = enabled;
   }
 
+  public setCastShadow(enabled: boolean) {
+    this.meshBundle.root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        (obj as THREE.Mesh).castShadow = enabled;
+      }
+    });
+  }
+
   public resetTo(pos: THREE.Vector3, tangent: THREE.Vector3) {
     const j = this.world.jolt;
     const flatTan = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
@@ -1679,6 +1687,14 @@ export class AIRacer {
   public setHeadlightsEnabled(enabled: boolean) {
     this.meshBundle.headlightBeams.visible = enabled;
     this.meshBundle.neonUnderglow.visible = enabled;
+  }
+
+  public setCastShadow(enabled: boolean) {
+    this.meshBundle.root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        (obj as THREE.Mesh).castShadow = enabled;
+      }
+    });
   }
 
   public getProgress(): number {
