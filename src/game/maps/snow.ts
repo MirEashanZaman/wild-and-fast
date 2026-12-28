@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { tileableFBM } from '../textures';
+import { buildNormalMapFromHeight, tileableFBM } from '../textures';
 import { ensureAOChannel } from '../shaders';
 import type {
   MapConfig,
@@ -59,22 +59,26 @@ function buildSnowIceZones(): SurfaceZone[] {
   });
 }
 
-function createSnowTerrainTexture(): THREE.CanvasTexture {
+function createSnowTerrainTextures(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const u = x / size;
       const v = y / size;
       const drift = tileableFBM(u, v, 6, 4, 419);
+      const ripple = Math.sin((v * 10 + (drift - 0.5) * 2.4) * Math.PI * 2) * 0.5 + 0.5;
       const sparkle = tileableFBM(u, v, 32, 2, 733);
+      heights[y * size + x] = drift * 0.55 + ripple * 0.35 + sparkle * 0.1;
+
       const idx = (y * size + x) * 4;
-      const base = 212 + drift * 34 + (sparkle > 0.78 ? 14 : 0);
+      const base = 210 + drift * 32 + ripple * 10 + (sparkle > 0.78 ? 14 : 0);
       img.data[idx] = Math.min(255, Math.floor(base * 0.94));
       img.data[idx + 1] = Math.min(255, Math.floor(base * 0.97));
       img.data[idx + 2] = Math.min(255, Math.floor(base * 1.03));
@@ -82,22 +86,31 @@ function createSnowTerrainTexture(): THREE.CanvasTexture {
     }
   }
   ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(36, 36);
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const normalC = buildNormalMapFromHeight(heights, size, 2.6);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(36, 36);
+  map.anisotropy = 4;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const normalMap = new THREE.CanvasTexture(normalC);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(36, 36);
+  normalMap.anisotropy = 4;
+  return { map, normalMap };
 }
 
-function createPackedSnowRoadTexture(): THREE.CanvasTexture {
+function createPackedSnowRoadTextures(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -109,17 +122,16 @@ function createPackedSnowRoadTexture(): THREE.CanvasTexture {
       const rutL = Math.exp(-Math.pow((u - 0.28) / 0.09, 2));
       const rutR = Math.exp(-Math.pow((u - 0.72) / 0.09, 2));
       const rut = Math.max(rutL, rutR);
+      heights[y * size + x] = 0.62 - rut * 0.36 + (fbm - 0.5) * 0.18 + (grit - 0.5) * 0.12;
 
       const edgeNoise = (fbm - 0.5) * 0.06;
       const edgeT = Math.max(0, Math.min(1, Math.min((u + edgeNoise) / 0.14, (1 - u + edgeNoise) / 0.14)));
       const softAlpha = edgeT * edgeT * (3 - 2 * edgeT);
 
-      // Compacted icy-grey snow tracks with crisp bright snowbanks on edges
       let r = 178 - rut * 42 + (fbm - 0.5) * 20 + (grit - 0.5) * 14;
       let g = 192 - rut * 38 + (fbm - 0.5) * 18 + (grit - 0.5) * 12;
       let b = 212 - rut * 30 + (fbm - 0.5) * 16 + (grit - 0.5) * 10;
 
-      // Subtle red-orange alpine snow-pole edge markings
       const isEdgeLine = (u > 0.12 && u < 0.136) || (u > 0.864 && u < 0.88);
       if (isEdgeLine && grit > 0.32) {
         r = r * 0.4 + 225 * 0.6;
@@ -135,13 +147,21 @@ function createPackedSnowRoadTexture(): THREE.CanvasTexture {
     }
   }
   ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 120);
-  tex.anisotropy = 8;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const normalC = buildNormalMapFromHeight(heights, size, 3.6);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(1, 120);
+  map.anisotropy = 8;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const normalMap = new THREE.CanvasTexture(normalC);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(1, 120);
+  normalMap.anisotropy = 8;
+  return { map, normalMap };
 }
 
 export const SNOW_MAP_CONFIG: MapConfig = {
@@ -206,24 +226,29 @@ export const SNOW_MAP_CONFIG: MapConfig = {
     terrainFriction: 0.92,
     terrainRestitution: 0.04,
     createTerrainMaterial: () => {
-      const tex = createSnowTerrainTexture();
+      const { map, normalMap } = createSnowTerrainTextures();
       const mat = new THREE.MeshStandardMaterial({
-        map: tex,
-        roughness: 0.86,
+        map,
+        normalMap,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughness: 0.84,
         metalness: 0.04,
       });
       return {
         material: mat,
         dispose: () => {
-          tex.dispose();
+          map.dispose();
+          normalMap.dispose();
           mat.dispose();
         },
       };
     },
     createRoadMaterial: () => {
-      const tex = createPackedSnowRoadTexture();
+      const { map, normalMap } = createPackedSnowRoadTextures();
       const mat = new THREE.MeshStandardMaterial({
-        map: tex,
+        map,
+        normalMap,
+        normalScale: new THREE.Vector2(1.3, 1.3),
         roughness: 0.72,
         metalness: 0.06,
         transparent: true,
@@ -235,7 +260,8 @@ export const SNOW_MAP_CONFIG: MapConfig = {
       return {
         material: mat,
         dispose: () => {
-          tex.dispose();
+          map.dispose();
+          normalMap.dispose();
           mat.dispose();
         },
       };
