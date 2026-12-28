@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { DesertRacingEngine, loadBestTimes, loadSavedMotionBlur, loadSavedQuality } from './game/engine';
+import { DEFAULT_MAP_ID, getMapVehicles } from './game/maps';
 import type {
   BestTimeEntry,
+  MapId,
   MinimapPoint,
   RaceConfig,
   RaceMode,
@@ -59,6 +61,7 @@ export function App() {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [bestTimes, setBestTimes] = useState<BestTimeEntry[]>(() => loadBestTimes());
   const [config, setConfig] = useState<RaceConfig>({
+    mapId: DEFAULT_MAP_ID,
     vehicleId: 'dune-viper',
     totalLaps: 3,
     mode: 'race',
@@ -103,6 +106,16 @@ export function App() {
     }
   }, [telemetry.phase]);
 
+  const handleSelectMap = (mapId: MapId) => {
+    const { allowedVehicleIds, defaultVehicleId } = getMapVehicles(mapId);
+    const nextVehicle = allowedVehicleIds.includes(config.vehicleId)
+      ? config.vehicleId
+      : defaultVehicleId;
+    setConfig((prev) => ({ ...prev, mapId, vehicleId: nextVehicle }));
+    const pts = engineRef.current?.selectMap(mapId, nextVehicle);
+    if (pts) setMinimapPoints(pts);
+  };
+
   const handleSelectVehicle = (vehicleId: VehicleId) => {
     setConfig((prev) => ({ ...prev, vehicleId }));
     engineRef.current?.setPreviewVehicle(vehicleId);
@@ -122,7 +135,7 @@ export function App() {
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#120c08]">
-      {/* Live 3D Three.js + Rapier Canvas */}
+      {/* Live 3D Three.js + JoltPhysics Canvas */}
       <div ref={mountRef} className="h-full w-full" />
 
       {/* Initial WASM / World Loading Curtain */}
@@ -141,7 +154,7 @@ export function App() {
               <div className="mt-3 h-1 w-48 overflow-hidden rounded-full bg-white/10">
                 <div className="hud-accent-stripe h-full w-2/3 animate-pulse rounded-full" />
               </div>
-              <p className="mt-2 text-xs text-amber-100/60">Initializing Rapier 3D Physics &amp; Mojave Circuit...</p>
+              <p className="mt-2 text-xs text-amber-100/60">Initializing JoltPhysics 3D &amp; World Circuit...</p>
             </>
           )}
         </div>
@@ -157,6 +170,7 @@ export function App() {
             quality={telemetry.quality}
             motionBlurEnabled={telemetry.motionBlurEnabled}
             muted={telemetry.muted}
+            onSelectMap={handleSelectMap}
             onSelectVehicle={handleSelectVehicle}
             onChangeMode={handleChangeMode}
             onChangeLaps={handleChangeLaps}
