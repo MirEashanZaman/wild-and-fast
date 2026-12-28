@@ -1,9 +1,11 @@
 import { DESERT_MAP_CONFIG } from './desert';
+import { SNOW_MAP_CONFIG } from './snow';
 import type { MapConfig, MapId } from './types';
 import type { VehicleId } from '../types';
 
 export * from './types';
 export { DESERT_MAP_CONFIG, DESERT_TRACK_LIMITS } from './desert';
+export { SNOW_MAP_CONFIG, SNOW_TRACK_LIMITS } from './snow';
 
 export const DEFAULT_MAP_ID: MapId = 'desert';
 
@@ -19,6 +21,7 @@ export interface MapCatalogEntry {
 
 export const MAP_CONFIGS: Partial<Record<MapId, MapConfig>> = {
   desert: DESERT_MAP_CONFIG,
+  snow: SNOW_MAP_CONFIG,
 };
 
 export const MAP_CATALOG: MapCatalogEntry[] = [
