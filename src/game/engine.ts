@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { initJolt, JoltPhysicsWorld } from './physics';
-import { createDesertSkyDome } from './textures';
+import { createAlpineSkyDome, createDesertSkyDome } from './textures';
 import {
   createColorGradePass,
   createDesertHDRIEnvironment,
@@ -317,7 +317,7 @@ export class DesertRacingEngine {
 
     // 2. Apply Sky, Fog & Lighting from MapConfig
     this.scene.fog = new THREE.FogExp2(mapCfg.sky.fogColor, mapCfg.sky.fogDensity);
-    this.fallbackSkyDome = createDesertSkyDome();
+    this.fallbackSkyDome = mapCfg.id === 'snow' ? createAlpineSkyDome() : createDesertSkyDome();
     this.scene.add(this.fallbackSkyDome);
 
     const fallbackHdri = createDesertHDRIEnvironment(this.renderer);
@@ -341,6 +341,10 @@ export class DesertRacingEngine {
         mapCfg.lighting.colorGrade.heatStrength[this.quality];
       this.colorGradePass.uniforms.uFogColor.value.set(mapCfg.sky.fogColor);
       this.colorGradePass.uniforms.uSunGlowColor.value.set(mapCfg.lighting.sunColor);
+      const st = mapCfg.lighting.colorGrade.shadowTint ?? [0.95, 0.96, 1.03];
+      const ht = mapCfg.lighting.colorGrade.highlightTint ?? [1.05, 1.00, 0.92];
+      this.colorGradePass.uniforms.uShadowTint.value.set(st[0], st[1], st[2]);
+      this.colorGradePass.uniforms.uHighlightTint.value.set(ht[0], ht[1], ht[2]);
       this.colorGradePass.uniforms.uVolumetricFogStrength.value =
         this.quality === 'low' ? 0.0 : this.quality === 'medium' ? 0.22 : 0.32;
     }
