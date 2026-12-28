@@ -176,6 +176,7 @@ export interface CarMeshBundle {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   contactShadow: THREE.Mesh;
+  neonUnderglow: THREE.Mesh;
   wheels: WheelVisual[];
   brakeLights: THREE.MeshStandardMaterial;
   headlightBeams: THREE.Group;
@@ -260,6 +261,26 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
   contactShadow.position.set(0, -0.48, 0);
   contactShadow.renderOrder = 1;
   root.add(contactShadow);
+
+  // AAA Neon Underglow halo beneath the chassis (tinted to each car's accent color, active on Night City!)
+  const underglowGeo = trackGeo(new THREE.PlaneGeometry(3.8, 6.2));
+  underglowGeo.rotateX(-Math.PI / 2);
+  const underglowMat = trackMat(new THREE.MeshBasicMaterial({
+    map: getWarmGlowTexture(),
+    color: new THREE.Color(spec.accentColor).multiplyScalar(1.65),
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  }));
+  const neonUnderglow = new THREE.Mesh(underglowGeo, underglowMat);
+  neonUnderglow.position.set(0, -0.45, 0);
+  neonUnderglow.renderOrder = 2;
+  neonUnderglow.visible = false;
+  root.add(neonUnderglow);
 
   // Subtle HDR brake-light & headlight emissive lenses + additive volumetric night headlight cones
   const halfLen = targetLength * 0.48;
@@ -605,6 +626,7 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
     root,
     bodyGroup,
     contactShadow,
+    neonUnderglow,
     wheels,
     brakeLights,
     headlightBeams,
@@ -892,6 +914,7 @@ export class PlayerVehicle {
 
   public setHeadlightsEnabled(enabled: boolean) {
     this.meshBundle.headlightBeams.visible = enabled;
+    this.meshBundle.neonUnderglow.visible = enabled;
   }
 
   public resetTo(pos: THREE.Vector3, tangent: THREE.Vector3) {
@@ -1276,6 +1299,7 @@ export class PlayerVehicle {
     avgSusp *= 0.25;
     const groundLocalY = 0.24 - avgSusp - this.spec.wheelRadius + 0.06;
     this.meshBundle.contactShadow.position.y = groundLocalY;
+    this.meshBundle.neonUnderglow.position.y = groundLocalY + 0.02;
     this.meshBundle.nitroGroundGlow.position.y = groundLocalY + 0.03;
     const shadowMat = this.meshBundle.contactShadow.material as THREE.MeshBasicMaterial;
     shadowMat.opacity = this.groundedWheels > 0 ? 0.9 : 0.38;
@@ -1475,6 +1499,7 @@ export class AIRacer {
 
   public setHeadlightsEnabled(enabled: boolean) {
     this.meshBundle.headlightBeams.visible = enabled;
+    this.meshBundle.neonUnderglow.visible = enabled;
   }
 
   public getProgress(): number {
