@@ -64,7 +64,7 @@ export interface DesertTrack {
   setLightShaftsVisible: (visible: boolean) => void;
   setPlanarReflectionsEnabled: (enabled: boolean) => void;
   toggleDebugOverlay: () => boolean;
-  updateShaders: (timeSec: number) => void;
+  updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => void;
   dispose: (scene: THREE.Scene, world: JoltPhysicsWorld) => void;
 }
 
@@ -512,8 +512,8 @@ export function buildTrack(
     return debugGroup.visible;
   };
 
-  const updateShaders = (timeSec: number) => {
-    sceneryResult.updateShaders?.(timeSec);
+  const updateShaders = (timeSec: number, cameraPos?: THREE.Vector3) => {
+    sceneryResult.updateShaders?.(timeSec, cameraPos);
   };
 
   const dispose = (targetScene: THREE.Scene, targetWorld: JoltPhysicsWorld) => {

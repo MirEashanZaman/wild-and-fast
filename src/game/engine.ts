@@ -6,6 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { initJolt, JoltPhysicsWorld } from './physics';
 import { createAlpineSkyDome, createDesertSkyDome } from './textures';
+import { disposeKTX2Loader, initKTX2Loader } from './ktx2';
 import {
   createColorGradePass,
   createDesertHDRIEnvironment,
@@ -195,6 +196,7 @@ export class DesertRacingEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.94;
+    initKTX2Loader(this.renderer);
 
     // Ensure canvas always fills container, stays behind UI, and never intercepts UI clicks
     this.container.innerHTML = '';
@@ -676,7 +678,7 @@ export class DesertRacingEngine {
 
     if (this.phase !== 'paused') {
       this.shaderTime += rawDt;
-      this.track.updateShaders(this.shaderTime);
+      this.track.updateShaders(this.shaderTime, this.camera.position);
       this.colorGradePass.uniforms.uTime.value = this.shaderTime;
       this.updateSimulation(rawDt);
     }
@@ -1264,6 +1266,7 @@ export class DesertRacingEngine {
     this.sunLight?.shadow?.map?.dispose();
     this.bloomPass?.dispose();
     this.composer?.dispose();
+    disposeKTX2Loader();
     this.renderer?.dispose();
     if (this.renderer?.domElement && this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

@@ -11,6 +11,7 @@ export interface GLBInstanceOptions {
   emissiveBoost?: number;
   maxSubMeshes?: number;
   filterMesh?: (mesh: THREE.Mesh) => boolean;
+  onMounted?: (meshes: THREE.InstancedMesh[]) => void;
 }
 
 /**
@@ -105,6 +106,7 @@ export function mountInstancedGLBProp(
         bucket.geos.push(baked);
       }
 
+      const mountedMeshes: THREE.InstancedMesh[] = [];
       for (const { geos, mat: rawMat } of byMaterial.values()) {
         const merged = mergeGeometries(geos, false);
         for (const g of geos) g.dispose();
@@ -145,6 +147,10 @@ export function mountInstancedGLBProp(
         matrices.forEach((mtx, idx) => inst.setMatrixAt(idx, mtx));
         inst.instanceMatrix.needsUpdate = true;
         parent.add(inst);
+        mountedMeshes.push(inst);
+      }
+      if (mountedMeshes.length > 0) {
+        options.onMounted?.(mountedMeshes);
       }
     })
     .catch(() => {
