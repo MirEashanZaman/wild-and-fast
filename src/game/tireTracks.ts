@@ -91,6 +91,12 @@ export class DesertTireTracks {
     (this.geometry.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
   }
 
+  /** Updates tire track color to match the active map surface (sand / snow / wet asphalt / mud) */
+  public setTrackColor(hex: string) {
+    const mat = this.mesh.material as THREE.ShaderMaterial;
+    mat.uniforms.uColor.value.set(hex);
+  }
+
   public updateWheel(
     wheelIndex: number,
     worldPos: THREE.Vector3,
