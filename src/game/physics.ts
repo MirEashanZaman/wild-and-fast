@@ -27,7 +27,7 @@ export class JoltPhysicsWorld {
   public readonly physicsSystem: JoltTypes.PhysicsSystem;
   public readonly bodyInterface: JoltTypes.BodyInterface;
 
-  private staticBodyIds: JoltTypes.BodyID[] = [];
+  private staticBodyIds: number[] = [];
   private disposed = false;
 
   constructor(jolt: JoltAPI, gravityY = -14.5) {
@@ -82,7 +82,7 @@ export class JoltPhysicsWorld {
     indices: Uint32Array,
     friction = 1.05,
     restitution = 0.04
-  ): JoltTypes.BodyID {
+  ): number {
     const j = this.jolt;
     const triList = new j.TriangleList();
     const triCount = Math.floor(indices.length / 3);
@@ -124,8 +124,9 @@ export class JoltPhysicsWorld {
     bodySettings.mFriction = friction;
     bodySettings.mRestitution = restitution;
 
-    const bodyId = this.bodyInterface.CreateAndAddBody(bodySettings, j.EActivation_DontActivate);
-    this.staticBodyIds.push(bodyId);
+    const rawId = this.bodyInterface.CreateAndAddBody(bodySettings, j.EActivation_DontActivate);
+    const idNum = rawId.GetIndexAndSequenceNumber();
+    this.staticBodyIds.push(idNum);
 
     j.destroy(bodySettings);
     j.destroy(pos);
@@ -134,7 +135,7 @@ export class JoltPhysicsWorld {
     j.destroy(matList);
     j.destroy(triList);
 
-    return bodyId;
+    return idNum;
   }
 
   public addStaticCylinder(
@@ -145,7 +146,7 @@ export class JoltPhysicsWorld {
     radius: number,
     friction = 0.45,
     restitution = 0.22
-  ): JoltTypes.BodyID {
+  ): number {
     const j = this.jolt;
     const shape = new j.CylinderShape(halfHeight, radius, 0.05);
     const pos = new j.RVec3(x, y, z);
@@ -160,13 +161,14 @@ export class JoltPhysicsWorld {
     settings.mFriction = friction;
     settings.mRestitution = restitution;
 
-    const bodyId = this.bodyInterface.CreateAndAddBody(settings, j.EActivation_DontActivate);
-    this.staticBodyIds.push(bodyId);
+    const rawId = this.bodyInterface.CreateAndAddBody(settings, j.EActivation_DontActivate);
+    const idNum = rawId.GetIndexAndSequenceNumber();
+    this.staticBodyIds.push(idNum);
 
     j.destroy(settings);
     j.destroy(pos);
     j.destroy(rot);
-    return bodyId;
+    return idNum;
   }
 
   public addStaticSphere(
@@ -176,7 +178,7 @@ export class JoltPhysicsWorld {
     radius: number,
     friction = 0.5,
     restitution = 0.2
-  ): JoltTypes.BodyID {
+  ): number {
     const j = this.jolt;
     const shape = new j.SphereShape(radius);
     const pos = new j.RVec3(x, y, z);
@@ -191,13 +193,14 @@ export class JoltPhysicsWorld {
     settings.mFriction = friction;
     settings.mRestitution = restitution;
 
-    const bodyId = this.bodyInterface.CreateAndAddBody(settings, j.EActivation_DontActivate);
-    this.staticBodyIds.push(bodyId);
+    const rawId = this.bodyInterface.CreateAndAddBody(settings, j.EActivation_DontActivate);
+    const idNum = rawId.GetIndexAndSequenceNumber();
+    this.staticBodyIds.push(idNum);
 
     j.destroy(settings);
     j.destroy(pos);
     j.destroy(rot);
-    return bodyId;
+    return idNum;
   }
 
   public addStaticBox(
@@ -210,7 +213,7 @@ export class JoltPhysicsWorld {
     yawRad: number,
     friction = 0.45,
     restitution = 0.25
-  ): JoltTypes.BodyID {
+  ): number {
     const j = this.jolt;
     const halfExt = new j.Vec3(hx, hy, hz);
     const shape = new j.BoxShape(halfExt, 0.05);
@@ -228,24 +231,44 @@ export class JoltPhysicsWorld {
     settings.mFriction = friction;
     settings.mRestitution = restitution;
 
-    const bodyId = this.bodyInterface.CreateAndAddBody(settings, j.EActivation_DontActivate);
-    this.staticBodyIds.push(bodyId);
+    const rawId = this.bodyInterface.CreateAndAddBody(settings, j.EActivation_DontActivate);
+    const idNum = rawId.GetIndexAndSequenceNumber();
+    this.staticBodyIds.push(idNum);
 
     j.destroy(settings);
     j.destroy(pos);
     j.destroy(rot);
     j.destroy(halfExt);
-    return bodyId;
+    return idNum;
+  }
+
+  /** Removes and destroys a specific batch of static bodies (used when unloading a map) */
+  public removeStaticBodies(ids: number[]) {
+    if (this.disposed || ids.length === 0) return;
+    const j = this.jolt;
+    const removeSet = new Set(ids);
+    for (const idNum of ids) {
+      const bid = new j.BodyID(idNum);
+      if (this.bodyInterface.IsAdded(bid)) {
+        this.bodyInterface.RemoveBody(bid);
+      }
+      this.bodyInterface.DestroyBody(bid);
+      j.destroy(bid);
+    }
+    this.staticBodyIds = this.staticBodyIds.filter((id) => !removeSet.has(id));
   }
 
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    for (const id of this.staticBodyIds) {
-      if (this.bodyInterface.IsAdded(id)) {
-        this.bodyInterface.RemoveBody(id);
+    const j = this.jolt;
+    for (const idNum of this.staticBodyIds) {
+      const bid = new j.BodyID(idNum);
+      if (this.bodyInterface.IsAdded(bid)) {
+        this.bodyInterface.RemoveBody(bid);
       }
-      this.bodyInterface.DestroyBody(id);
+      this.bodyInterface.DestroyBody(bid);
+      j.destroy(bid);
     }
     this.staticBodyIds = [];
     this.jolt.destroy(this.joltInterface);
