@@ -182,7 +182,8 @@ export class DesertParticleSystem {
   public setQuality(preset: QualityPreset, pixelRatio: number) {
     this.activeBudget = preset === 'low' ? 180 : preset === 'medium' ? 360 : this.maxCount;
     this.material.uniforms.uPixelRatio.value = pixelRatio;
-    this.windMotes.visible = preset !== 'low' && this.moteMode !== 'none';
+    this.windMotes.visible =
+      this.moteMode === 'snow' || (preset !== 'low' && this.moteMode !== 'none');
   }
 
   /** Applies map-specific weather palette and ambient particle motion (wind / snow / rain) */
@@ -197,9 +198,12 @@ export class DesertParticleSystem {
     this.moteMode = weather.ambientMoteMode;
     const mat = this.windMotes.material as THREE.PointsMaterial;
     mat.color.set(weather.ambientMoteColor);
-    mat.size = weather.ambientMoteMode === 'snow' ? 0.52 : weather.ambientMoteMode === 'rain' ? 0.28 : 0.38;
-    mat.opacity = weather.ambientMoteMode === 'snow' ? 0.72 : 0.42;
-    this.windMotes.visible = this.activeBudget > 180 && this.moteMode !== 'none';
+    mat.size = weather.ambientMoteMode === 'snow' ? 0.56 : weather.ambientMoteMode === 'rain' ? 0.28 : 0.38;
+    mat.opacity = weather.ambientMoteMode === 'snow' ? 0.82 : 0.42;
+    mat.blending = weather.ambientMoteMode === 'snow' ? THREE.NormalBlending : THREE.AdditiveBlending;
+    mat.needsUpdate = true;
+    this.windMotes.visible =
+      this.moteMode === 'snow' || (this.activeBudget > 180 && this.moteMode !== 'none');
   }
 
   /**
