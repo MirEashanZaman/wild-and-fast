@@ -8,6 +8,7 @@ export interface GLBInstanceOptions {
   castShadow?: boolean;
   receiveShadow?: boolean;
   foliageSssColor?: string;
+  snowCapRoof?: boolean;
   emissiveBoost?: number;
   maxSubMeshes?: number;
   filterMesh?: (mesh: THREE.Mesh) => boolean;
@@ -134,6 +135,31 @@ export function mountInstancedGLBProp(
           if (options.foliageSssColor) {
             applySubsurfaceScattering(stdMat, options.foliageSssColor, 0.48, 0.25);
           }
+        }
+
+        if (options.snowCapRoof) {
+          stdMat.onBeforeCompile = (shader) => {
+            shader.vertexShader = shader.vertexShader
+              .replace('#include <common>', `#include <common>\nvarying vec3 vSnowRoofN;`)
+              .replace(
+                '#include <worldpos_vertex>',
+                `#include <worldpos_vertex>
+                #ifdef USE_INSTANCING
+                  vSnowRoofN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+                #else
+                  vSnowRoofN = normalize(mat3(modelMatrix) * objectNormal);
+                #endif`
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace('#include <common>', `#include <common>\nvarying vec3 vSnowRoofN;`)
+              .replace(
+                '#include <map_fragment>',
+                `#include <map_fragment>
+                float roofSnow = smoothstep(0.56, 0.84, normalize(vSnowRoofN).y);
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.93, 0.98), roofSnow * 0.78);`
+              );
+          };
+          stdMat.needsUpdate = true;
         }
 
         if (options.emissiveBoost && options.emissiveBoost > 0) {

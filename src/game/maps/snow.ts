@@ -386,6 +386,57 @@ function createRadialIceAlphaMap(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Creates a realistic snow-dusted evergreen spruce cross-card texture for distant LOD1 pines (zero cones!) */
+function createSnowPineCardTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Dark weathered pine trunk
+  ctx.fillStyle = '#3b281c';
+  ctx.fillRect(w * 0.45, h * 0.74, w * 0.1, h * 0.26);
+
+  // Layered organic spruce bough tiers with snow-dusted upper needles
+  const tiers = 9;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1);
+    const yTop = h * (0.04 + t * 0.68);
+    const tierH = h * (0.14 + t * 0.05);
+    const halfW = w * (0.10 + t * 0.36);
+
+    // Deep alpine spruce needles
+    ctx.fillStyle = i % 2 === 0 ? '#1b382a' : '#234635';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, yTop);
+    ctx.lineTo(w * 0.5 - halfW, yTop + tierH);
+    ctx.lineTo(w * 0.5 - halfW * 0.35, yTop + tierH * 0.82);
+    ctx.lineTo(w * 0.5, yTop + tierH * 1.04);
+    ctx.lineTo(w * 0.5 + halfW * 0.35, yTop + tierH * 0.82);
+    ctx.lineTo(w * 0.5 + halfW, yTop + tierH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Snow dusting on upper bough ridges
+    ctx.fillStyle = 'rgba(226, 240, 252, 0.78)';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, yTop);
+    ctx.lineTo(w * 0.5 - halfW * 0.72, yTop + tierH * 0.48);
+    ctx.lineTo(w * 0.5, yTop + tierH * 0.32);
+    ctx.lineTo(w * 0.5 + halfW * 0.72, yTop + tierH * 0.48);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** High-visibility red/white striped alpine road-edge marker pole texture */
 function createSnowPoleTextures(): {
   map: THREE.CanvasTexture;
@@ -667,22 +718,31 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     }
   }
 
-  // GPU Instanced 2-Tier LOD for Pine Trees:
-  // - LOD0 (< 125m): full-detail pine_tree.glb (castShadow: true, zero SSS)
-  // - LOD1 (>= 125m): ultra-lightweight 14-tri conifer proxy (1 draw call, castShadow: false)
+  // GPU Instanced 2-Tier LOD for Pine Trees (zero cone trees!):
+  // - LOD0 (< 85m): full-detail CC-BY pine_tree.glb (castShadow: true, zero SSS)
+  // - LOD1 (>= 85m): 6-tri textured snow-dusted spruce cross-card (1 draw call, castShadow: false)
   let pineLod0Meshes: THREE.InstancedMesh[] = [];
   let pineLod1Mesh: THREE.InstancedMesh | null = null;
   if (pineMatrices.length > 0) {
-    const trunkCone = new THREE.ConeGeometry(2.6, 10.5, 5);
-    trunkCone.translate(0, 6.8, 0);
-    const topCone = new THREE.ConeGeometry(1.7, 6.2, 5);
-    topCone.translate(0, 10.6, 0);
-    const lod1Geo = own(mergeGeometries([trunkCone, topCone], false)!);
-    trunkCone.dispose();
-    topCone.dispose();
+    const cardA = new THREE.PlaneGeometry(6.2, 13.5);
+    cardA.translate(0, 6.75, 0);
+    const cardB = new THREE.PlaneGeometry(6.2, 13.5);
+    cardB.rotateY(Math.PI / 3);
+    cardB.translate(0, 6.75, 0);
+    const cardC = new THREE.PlaneGeometry(6.2, 13.5);
+    cardC.rotateY(-Math.PI / 3);
+    cardC.translate(0, 6.75, 0);
+    const lod1Geo = own(mergeGeometries([cardA, cardB, cardC], false)!);
+    cardA.dispose();
+    cardB.dispose();
+    cardC.dispose();
+
+    const pineCardTex = own(createSnowPineCardTexture());
     const lod1Mat = own(new THREE.MeshStandardMaterial({
-      color: '#2c4c3b',
-      roughness: 0.9,
+      map: pineCardTex,
+      alphaTest: 0.35,
+      side: THREE.DoubleSide,
+      roughness: 0.88,
       metalness: 0.02,
     }));
     pineLod1Mesh = new THREE.InstancedMesh(lod1Geo, lod1Mat, pineMatrices.length);
@@ -845,27 +905,12 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   poleInst.instanceMatrix.needsUpdate = true;
   group.add(poleInst);
 
-  // 4. Unique Alpine Landmarks: Wooden Ski Chalets (Start Village, Summit Overlook, Glacier Valley)
+  // 4. Unique Alpine Landmarks: Real CC-BY Instanced Wooden Mountain Lodges (wooden_barn.glb + snow-capped roofs)
   const chaletTimberMat = own(new THREE.MeshStandardMaterial({ color: '#6b442a', roughness: 0.86, metalness: 0.04 }));
-  const chaletStoneMat = own(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.92, metalness: 0.04 }));
-  const chaletRoofMat = own(new THREE.MeshStandardMaterial({ color: '#e6f2fc', roughness: 0.84, metalness: 0.02 }));
-  const chaletWindowMat = own(new THREE.MeshStandardMaterial({
-    color: '#fef08a',
-    emissive: '#f59e0b',
-    emissiveIntensity: 1.45,
-    roughness: 0.2,
-  }));
-
-  const chaletBaseGeo = own(new THREE.BoxGeometry(11.0, 2.2, 8.2));
-  const chaletBodyGeo = own(new THREE.BoxGeometry(10.4, 4.2, 7.6));
-  const chaletRoofGeo = own(new THREE.ConeGeometry(8.4, 4.4, 4));
-  chaletRoofGeo.rotateY(Math.PI / 4);
-  const chaletChimneyGeo = own(new THREE.BoxGeometry(1.1, 3.2, 1.1));
-  const chaletWinGeo = own(new THREE.PlaneGeometry(1.5, 1.3));
-
+  const lodgeMatrices: THREE.Matrix4[] = [];
   const chaletPlacements: { t: number; side: number; offset: number }[] = [
     { t: 0.02, side: 1, offset: 32 },   // Start Village Alpine Lodge
-    { t: 0.34, side: -1, offset: 30 },  // Summit Overlook Chalet
+    { t: 0.34, side: -1, offset: 30 },  // Summit Overlook Lodge
     { t: 0.74, side: 1, offset: 32 },   // Glacier Valley Lodge
   ];
 
@@ -879,41 +924,29 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     if (check.dist < check.sample.limits.rockClearanceRadius + 8.5) continue;
 
     const gy = sampleGroundHeight(pos.x, pos.z);
-    const chalet = new THREE.Group();
     const yaw = Math.atan2(pt.x - pos.x, pt.z - pos.z);
+    dummy.position.set(pos.x, gy - 0.35, pos.z);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.setScalar(1.0);
+    dummy.updateMatrix();
+    lodgeMatrices.push(dummy.matrix.clone());
+    ctx.addBoxCollider(pos.x, gy + 3.2, pos.z, 5.8, 3.8, 4.4, yaw, 'building');
+  }
 
-    const base = new THREE.Mesh(chaletBaseGeo, chaletStoneMat);
-    base.position.y = 0.8;
-    base.castShadow = true;
-    base.receiveShadow = true;
-
-    const body = new THREE.Mesh(chaletBodyGeo, chaletTimberMat);
-    body.position.y = 3.8;
-    body.castShadow = true;
-    body.receiveShadow = true;
-
-    const roof = new THREE.Mesh(chaletRoofGeo, chaletRoofMat);
-    roof.position.y = 7.9;
-    roof.scale.set(1.18, 1.0, 0.94);
-    roof.castShadow = true;
-    roof.receiveShadow = true;
-
-    const chimney = new THREE.Mesh(chaletChimneyGeo, chaletStoneMat);
-    chimney.position.set(2.6, 8.1, -1.4);
-    chimney.castShadow = true;
-
-    // Warm glowing front windows facing the race track
-    for (const wx of [-2.8, 0, 2.8]) {
-      const win = new THREE.Mesh(chaletWinGeo, chaletWindowMat);
-      win.position.set(wx, 4.0, 3.84);
-      chalet.add(win);
-    }
-
-    chalet.add(base, body, roof, chimney);
-    chalet.position.set(pos.x, gy - 0.3, pos.z);
-    chalet.rotation.y = yaw;
-    group.add(chalet);
-    ctx.addBoxCollider(pos.x, gy + 3.2, pos.z, 5.6, 3.8, 4.2, yaw, 'building');
+  if (lodgeMatrices.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/wooden_barn.glb',
+      group,
+      lodgeMatrices,
+      {
+        targetHeight: 8.6,
+        castShadow: true,
+        receiveShadow: true,
+        snowCapRoof: true,
+      },
+      () => disposed,
+      own
+    );
   }
 
   // 5. Unique Alpine Landmark: Ski-Lift Pylons, Overhead Cables & Gondola Cabins climbing the Summit slope
