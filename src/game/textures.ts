@@ -85,7 +85,7 @@ export function tileableFBM(u: number, v: number, baseFreq: number, octaves: num
 }
 
 /** Builds a tangent-space RGB Normal Map from a scalar height buffer via Sobel filter */
-function buildNormalMapFromHeight(
+export function buildNormalMapFromHeight(
   heights: Float32Array,
   size: number,
   strength: number
