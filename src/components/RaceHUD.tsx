@@ -228,6 +228,29 @@ export function RaceHUD({
         </AnimatePresence>
 
         <AnimatePresence>
+          {telemetry.surfaceHazard === 'ice' && (
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="rounded-full border border-sky-300/60 bg-sky-950/80 px-4 py-1 font-display text-xs font-bold tracking-widest text-sky-200 uppercase backdrop-blur-md"
+            >
+              Ice Patch &mdash; Low Grip
+            </motion.div>
+          )}
+          {telemetry.surfaceHazard === 'mud' && (
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="rounded-full border border-amber-500/60 bg-amber-950/80 px-4 py-1 font-display text-xs font-bold tracking-widest text-amber-200 uppercase backdrop-blur-md"
+            >
+              Deep Mud &mdash; Heavy Drag
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {telemetry.isDrifting && telemetry.driftScore > 25 && (
             <motion.div
               initial={{ scale: 0.85, opacity: 0 }}
