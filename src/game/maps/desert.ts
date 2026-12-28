@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createRallyRoadTextures } from '../textures';
 import {
@@ -307,9 +308,9 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
     addCylinderCollider(safe.x, my + height * 0.4, safe.z, height * 0.48, mesaColRadius, 'mesa');
   }
 
-  // Lightweight Desert Oasis + Solid Palm Trunk Colliders
+  // Desert Oasis with Real-Time Planar Reflections (Med/High) + Fast Fallback (Low) + Solid Palm Colliders
   const safeOasis = pushClearOfTrack(148, 62, 18.5);
-  const palmPositions = buildDesertOasis(
+  const oasisResult = buildDesertOasis(
     group,
     safeOasis.x,
     safeOasis.z,
@@ -317,7 +318,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
     () => disposed,
     own
   );
-  for (const p of palmPositions) {
+  for (const p of oasisResult.palmPositions) {
     addCylinderCollider(p.x, p.y + 4.5, p.z, 4.5, 0.46, 'palm');
   }
 
@@ -447,6 +448,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
 
   return {
     lightShafts,
+    setPlanarReflectionsEnabled: oasisResult.setPlanarReflectionsEnabled,
     updateShaders: (timeSec: number) => {
       volumetricMat.uniforms.uTime.value = timeSec;
     },
@@ -562,7 +564,20 @@ function buildDesertOasis(
   y: number,
   isDisposed: () => boolean,
   own: <T extends { dispose: () => void }>(r: T) => T
-): THREE.Vector3[] {
+): { palmPositions: THREE.Vector3[]; setPlanarReflectionsEnabled: (enabled: boolean) => void } {
+  // Real-time Planar Reflection mirror for the Oasis pool (Med/High), with zero-cost fallback on Low
+  const reflectGeo = own(new THREE.CircleGeometry(14.5, 32));
+  const reflector = new Reflector(reflectGeo, {
+    clipBias: 0.003,
+    textureWidth: 512,
+    textureHeight: 512,
+    color: 0x7fd4d4,
+  });
+  reflector.rotation.x = -Math.PI / 2;
+  reflector.position.set(x, y + 0.09, z);
+  parent.add(reflector);
+  own({ dispose: () => reflector.dispose() });
+
   const waterGeo = own(new THREE.CircleGeometry(14.5, 24));
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = own(new THREE.MeshStandardMaterial({
@@ -574,7 +589,13 @@ function buildDesertOasis(
   const water = new THREE.Mesh(waterGeo, waterMat);
   water.position.set(x, y + 0.08, z);
   water.receiveShadow = true;
+  water.visible = false;
   parent.add(water);
+
+  const setPlanarReflectionsEnabled = (enabled: boolean) => {
+    reflector.visible = enabled;
+    water.visible = !enabled;
+  };
 
   const rimGeo = own(new THREE.RingGeometry(13.8, 17.8, 24));
   rimGeo.rotateX(-Math.PI / 2);
@@ -650,7 +671,7 @@ function buildDesertOasis(
       // Gracefully skip if palm GLB unavailable
     });
 
-  return palmPositions;
+  return { palmPositions, setPlanarReflectionsEnabled };
 }
 
 function buildRoadsideDetails(
