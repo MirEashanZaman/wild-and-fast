@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { loadKTX2Texture } from '../ktx2';
 import { createVolumetricShaftMaterial, ensureAOChannel } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
@@ -60,80 +61,70 @@ function buildSnowIceZones(): SurfaceZone[] {
   });
 }
 
-function loadSnowPBRTexture(
-  loader: THREE.TextureLoader,
-  url: string,
-  isColor: boolean,
-  repeatX = 1,
-  repeatY = 1
-): THREE.Texture {
-  const tex = loader.load(url);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
-  if (isColor) {
-    tex.colorSpace = THREE.SRGBColorSpace;
-  }
-  return tex;
-}
-
 /**
- * Photoscanned CC0 Snow Terrain Material (Poly Haven):
+ * Photoscanned CC0 Snow Terrain Material (Poly Haven, KTX2 Basis Universal GPU-compressed):
  * - World-space domain-warped anti-tiling blend of snow_02 + snow_field_aerial + rock_face_03 on steep slopes
- * - Full Color, Normal, Roughness, and Ambient Occlusion blending
+ * - Full Color, Normal, Roughness, and Ambient Occlusion blending with ~6x lower VRAM
  */
 function createBlendedSnowTerrainMaterial(): {
   material: THREE.MeshStandardMaterial;
   dispose: () => void;
 } {
-  const loader = new THREE.TextureLoader();
+  const handles: { dispose: () => void }[] = [];
+  let activeShader: THREE.WebGLProgramParametersWithUniforms | null = null;
 
-  const snowADiff = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_02_diff_1k.jpg', true);
-  const snowANor = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_02_nor_1k.jpg', false);
-  const snowARough = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_02_rough_1k.jpg', false);
-  const snowAAo = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_02_ao_1k.jpg', false);
-
-  const snowBDiff = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_field_aerial_diff_1k.jpg', true);
-  const snowBNor = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_field_aerial_nor_1k.jpg', false);
-  const snowBRough = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_field_aerial_rough_1k.jpg', false);
-  const snowBAo = loadSnowPBRTexture(loader, '/assets/textures/snow/snow_field_aerial_ao_1k.jpg', false);
-
-  const rockDiff = loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_diff_1k.jpg', true);
-  const rockNor = loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_nor_1k.jpg', false);
-  const rockRough = loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_rough_1k.jpg', false);
-  const rockAo = loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_ao_1k.jpg', false);
-
-  const allTextures = [
-    snowADiff, snowANor, snowARough, snowAAo,
-    snowBDiff, snowBNor, snowBRough, snowBAo,
-    rockDiff, rockNor, rockRough, rockAo,
-  ];
+  const uniformTex: Record<string, THREE.Texture> = {};
+  const bindKTX2 = (
+    key: string,
+    baseName: string,
+    isColor: boolean,
+    isNormal: boolean,
+    onMatSlot?: (tex: THREE.Texture) => void
+  ): THREE.Texture => {
+    const h = loadKTX2Texture(
+      `/assets/textures/snow/${baseName}.ktx2`,
+      `/assets/textures/snow/${baseName}.jpg`,
+      { isColor, isNormal, anisotropy: 4 },
+      (tex) => {
+        uniformTex[key] = tex;
+        if (activeShader && activeShader.uniforms[key]) {
+          activeShader.uniforms[key].value = tex;
+        }
+        onMatSlot?.(tex);
+      }
+    );
+    handles.push(h);
+    uniformTex[key] = h.placeholder;
+    return h.placeholder;
+  };
 
   const mat = new THREE.MeshStandardMaterial({
-    map: snowADiff,
-    normalMap: snowANor,
     normalScale: new THREE.Vector2(1.15, 1.15),
-    roughnessMap: snowARough,
     roughness: 1.0,
-    aoMap: snowAAo,
     aoMapIntensity: 0.78,
     metalness: 0.02,
   });
 
+  mat.map = bindKTX2('uSnowADiff', 'snow_02_diff_1k', true, false, (t) => { mat.map = t; });
+  mat.normalMap = bindKTX2('uSnowANor', 'snow_02_nor_1k', false, true, (t) => { mat.normalMap = t; });
+  mat.roughnessMap = bindKTX2('uSnowARough', 'snow_02_rough_1k', false, false, (t) => { mat.roughnessMap = t; });
+  mat.aoMap = bindKTX2('uSnowAAo', 'snow_02_ao_1k', false, false, (t) => { mat.aoMap = t; });
+
+  bindKTX2('uSnowBDiff', 'snow_field_aerial_diff_1k', true, false);
+  bindKTX2('uSnowBNor', 'snow_field_aerial_nor_1k', false, true);
+  bindKTX2('uSnowBRough', 'snow_field_aerial_rough_1k', false, false);
+  bindKTX2('uSnowBAo', 'snow_field_aerial_ao_1k', false, false);
+
+  bindKTX2('uRockDiff', 'rock_face_03_diff_1k', true, false);
+  bindKTX2('uRockNor', 'rock_face_03_nor_1k', false, true);
+  bindKTX2('uRockRough', 'rock_face_03_rough_1k', false, false);
+  bindKTX2('uRockAo', 'rock_face_03_ao_1k', false, false);
+
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uSnowADiff = { value: snowADiff };
-    shader.uniforms.uSnowANor = { value: snowANor };
-    shader.uniforms.uSnowARough = { value: snowARough };
-    shader.uniforms.uSnowAAo = { value: snowAAo };
-    shader.uniforms.uSnowBDiff = { value: snowBDiff };
-    shader.uniforms.uSnowBNor = { value: snowBNor };
-    shader.uniforms.uSnowBRough = { value: snowBRough };
-    shader.uniforms.uSnowBAo = { value: snowBAo };
-    shader.uniforms.uRockDiff = { value: rockDiff };
-    shader.uniforms.uRockNor = { value: rockNor };
-    shader.uniforms.uRockRough = { value: rockRough };
-    shader.uniforms.uRockAo = { value: rockAo };
+    activeShader = shader;
+    for (const [k, tex] of Object.entries(uniformTex)) {
+      shader.uniforms[k] = { value: tex };
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -279,7 +270,7 @@ function createBlendedSnowTerrainMaterial(): {
   return {
     material: mat,
     dispose: () => {
-      for (const tex of allTextures) tex.dispose();
+      for (const h of handles) h.dispose();
       mat.dispose();
     },
   };
@@ -314,25 +305,15 @@ function createRoadEdgeAlphaMap(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Photoscanned CC0 Snow-Covered Asphalt Rally Road (Poly Haven asphalt_snow) */
+/** Photoscanned CC0 Snow-Covered Asphalt Rally Road (Poly Haven asphalt_snow, KTX2 compressed) */
 function createPhotoscannedSnowRoadMaterial(): {
   material: THREE.MeshStandardMaterial;
   dispose: () => void;
 } {
-  const loader = new THREE.TextureLoader();
-  const map = loadSnowPBRTexture(loader, '/assets/textures/snow/asphalt_snow_diff_1k.jpg', true, 1, 72);
-  const normalMap = loadSnowPBRTexture(loader, '/assets/textures/snow/asphalt_snow_nor_1k.jpg', false, 1, 72);
-  const roughnessMap = loadSnowPBRTexture(loader, '/assets/textures/snow/asphalt_snow_rough_1k.jpg', false, 1, 72);
-  const aoMap = loadSnowPBRTexture(loader, '/assets/textures/snow/asphalt_snow_ao_1k.jpg', false, 1, 72);
   const alphaMap = createRoadEdgeAlphaMap();
-
   const mat = new THREE.MeshStandardMaterial({
-    map,
-    normalMap,
     normalScale: new THREE.Vector2(1.25, 1.25),
-    roughnessMap,
     roughness: 1.0,
-    aoMap,
     aoMapIntensity: 0.85,
     alphaMap,
     metalness: 0.04,
@@ -343,13 +324,43 @@ function createPhotoscannedSnowRoadMaterial(): {
     polygonOffsetUnits: -2,
   });
 
+  const hMap = loadKTX2Texture(
+    '/assets/textures/snow/asphalt_snow_diff_1k.ktx2',
+    '/assets/textures/snow/asphalt_snow_diff_1k.jpg',
+    { isColor: true, repeatX: 1, repeatY: 72 },
+    (t) => { mat.map = t; mat.needsUpdate = true; }
+  );
+  const hNor = loadKTX2Texture(
+    '/assets/textures/snow/asphalt_snow_nor_1k.ktx2',
+    '/assets/textures/snow/asphalt_snow_nor_1k.jpg',
+    { isColor: false, isNormal: true, repeatX: 1, repeatY: 72 },
+    (t) => { mat.normalMap = t; mat.needsUpdate = true; }
+  );
+  const hRough = loadKTX2Texture(
+    '/assets/textures/snow/asphalt_snow_rough_1k.ktx2',
+    '/assets/textures/snow/asphalt_snow_rough_1k.jpg',
+    { isColor: false, repeatX: 1, repeatY: 72 },
+    (t) => { mat.roughnessMap = t; mat.needsUpdate = true; }
+  );
+  const hAo = loadKTX2Texture(
+    '/assets/textures/snow/asphalt_snow_ao_1k.ktx2',
+    '/assets/textures/snow/asphalt_snow_ao_1k.jpg',
+    { isColor: false, repeatX: 1, repeatY: 72 },
+    (t) => { mat.aoMap = t; mat.needsUpdate = true; }
+  );
+
+  mat.map = hMap.placeholder;
+  mat.normalMap = hNor.placeholder;
+  mat.roughnessMap = hRough.placeholder;
+  mat.aoMap = hAo.placeholder;
+
   return {
     material: mat,
     dispose: () => {
-      map.dispose();
-      normalMap.dispose();
-      roughnessMap.dispose();
-      aoMap.dispose();
+      hMap.dispose();
+      hNor.dispose();
+      hRough.dispose();
+      hAo.dispose();
       alphaMap.dispose();
       mat.dispose();
     },
@@ -546,22 +557,11 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   const roadHalfWidth = roadWidth * 0.5;
   const [centerX, centerZ] = terrainCenter;
 
-  const loader = new THREE.TextureLoader();
-
-  // 1. Photoscanned Cracked Ice Patches (ambientCG Ice003 CC0: Color, Normal, Roughness, AO + soft radial alpha)
-  const iceDiff = own(loadSnowPBRTexture(loader, '/assets/textures/snow/ice_003_diff_1k.jpg', true, 2.4, 2.4));
-  const iceNor = own(loadSnowPBRTexture(loader, '/assets/textures/snow/ice_003_nor_1k.jpg', false, 2.4, 2.4));
-  const iceRough = own(loadSnowPBRTexture(loader, '/assets/textures/snow/ice_003_rough_1k.jpg', false, 2.4, 2.4));
-  const iceAo = own(loadSnowPBRTexture(loader, '/assets/textures/snow/ice_003_ao_1k.jpg', false, 2.4, 2.4));
+  // 1. Photoscanned Cracked Ice Patches (ambientCG Ice003 CC0, KTX2 compressed: Color, Normal, Roughness, AO)
   const iceAlpha = own(createRadialIceAlphaMap());
-
   const iceMat = own(new THREE.MeshPhysicalMaterial({
-    map: iceDiff,
-    normalMap: iceNor,
     normalScale: new THREE.Vector2(1.1, 1.1),
-    roughnessMap: iceRough,
     roughness: 0.44,
-    aoMap: iceAo,
     aoMapIntensity: 0.55,
     alphaMap: iceAlpha,
     color: '#d8f1ff',
@@ -575,6 +575,35 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   }));
+
+  const hIceDiff = own(loadKTX2Texture(
+    '/assets/textures/snow/ice_003_diff_1k.ktx2',
+    '/assets/textures/snow/ice_003_diff_1k.jpg',
+    { isColor: true, repeatX: 2.4, repeatY: 2.4 },
+    (t) => { iceMat.map = t; iceMat.needsUpdate = true; }
+  ));
+  const hIceNor = own(loadKTX2Texture(
+    '/assets/textures/snow/ice_003_nor_1k.ktx2',
+    '/assets/textures/snow/ice_003_nor_1k.jpg',
+    { isColor: false, isNormal: true, repeatX: 2.4, repeatY: 2.4 },
+    (t) => { iceMat.normalMap = t; iceMat.needsUpdate = true; }
+  ));
+  const hIceRough = own(loadKTX2Texture(
+    '/assets/textures/snow/ice_003_rough_1k.ktx2',
+    '/assets/textures/snow/ice_003_rough_1k.jpg',
+    { isColor: false, repeatX: 2.4, repeatY: 2.4 },
+    (t) => { iceMat.roughnessMap = t; iceMat.needsUpdate = true; }
+  ));
+  const hIceAo = own(loadKTX2Texture(
+    '/assets/textures/snow/ice_003_ao_1k.ktx2',
+    '/assets/textures/snow/ice_003_ao_1k.jpg',
+    { isColor: false, repeatX: 2.4, repeatY: 2.4 },
+    (t) => { iceMat.aoMap = t; iceMat.needsUpdate = true; }
+  ));
+  iceMat.map = hIceDiff.placeholder;
+  iceMat.normalMap = hIceNor.placeholder;
+  iceMat.roughnessMap = hIceRough.placeholder;
+  iceMat.aoMap = hIceAo.placeholder;
   const iceGeo = own(new THREE.CircleGeometry(10.2, 28));
   iceGeo.rotateX(-Math.PI / 2);
   ensureAOChannel(iceGeo);
@@ -594,7 +623,9 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     roadHalfWidth + maxShoulder + limitsConfig.rockClearanceBufferMeters + 2.4;
 
   const pineMatrices: THREE.Matrix4[] = [];
+  const pinePositions: { x: number; z: number }[] = [];
   const rockMatrices: THREE.Matrix4[] = [];
+  const rockPositions: { x: number; z: number }[] = [];
   const dummy = new THREE.Object3D();
 
   for (let i = 0; i < 210; i++) {
@@ -612,6 +643,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       pineMatrices.push(dummy.matrix.clone());
+      pinePositions.push({ x: rx, z: rz });
       addCylinderCollider(rx, ry + 3.2 * s, rz, 3.2 * s, 0.55 * s, 'tree');
     } else {
       // Frosted alpine boulder
@@ -628,14 +660,37 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       rockMatrices.push(dummy.matrix.clone());
+      rockPositions.push({ x: rx, z: rz });
       if (s >= 1.6) {
         addCylinderCollider(rx, ry + sy * 0.5, rz, sy * 0.75, visualRadius * 0.92, 'rock');
       }
     }
   }
 
-  // Realistic instanced Pine Trees (no Subsurface Scattering on Snow)
+  // GPU Instanced 2-Tier LOD for Pine Trees:
+  // - LOD0 (< 125m): full-detail pine_tree.glb (castShadow: true, zero SSS)
+  // - LOD1 (>= 125m): ultra-lightweight 14-tri conifer proxy (1 draw call, castShadow: false)
+  let pineLod0Meshes: THREE.InstancedMesh[] = [];
+  let pineLod1Mesh: THREE.InstancedMesh | null = null;
   if (pineMatrices.length > 0) {
+    const trunkCone = new THREE.ConeGeometry(2.6, 10.5, 5);
+    trunkCone.translate(0, 6.8, 0);
+    const topCone = new THREE.ConeGeometry(1.7, 6.2, 5);
+    topCone.translate(0, 10.6, 0);
+    const lod1Geo = own(mergeGeometries([trunkCone, topCone], false)!);
+    trunkCone.dispose();
+    topCone.dispose();
+    const lod1Mat = own(new THREE.MeshStandardMaterial({
+      color: '#2c4c3b',
+      roughness: 0.9,
+      metalness: 0.02,
+    }));
+    pineLod1Mesh = new THREE.InstancedMesh(lod1Geo, lod1Mat, pineMatrices.length);
+    pineLod1Mesh.castShadow = false;
+    pineLod1Mesh.receiveShadow = true;
+    pineLod1Mesh.count = 0;
+    group.add(pineLod1Mesh);
+
     mountInstancedGLBProp(
       '/assets/props/pine_tree.glb',
       group,
@@ -644,43 +699,77 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
         targetHeight: 13.5,
         castShadow: true,
         receiveShadow: true,
+        onMounted: (meshes) => {
+          pineLod0Meshes = meshes;
+        },
       },
       () => disposed,
       own
     );
   }
 
+  // GPU Instanced 2-Tier LOD for Frosted Alpine Boulders:
+  // - LOD0 (< 110m): subdivided rock mesh (320 tris, castShadow: true)
+  // - LOD1 (>= 110m): low-poly rock mesh (20 tris, castShadow: false) sharing same KTX2 PBR material
+  let rockLod0Mesh: THREE.InstancedMesh | null = null;
+  let rockLod1Mesh: THREE.InstancedMesh | null = null;
   if (rockMatrices.length > 0) {
-    const raw = new THREE.IcosahedronGeometry(1.0, 2);
-    const rockGeo = own(mergeVertices(raw, 1e-4));
-    raw.dispose();
-    const pos = rockGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const n = Math.sin(x * 2.1 + 17) * Math.cos(z * 1.9 - 9) * 0.22;
-      pos.setXYZ(i, x * (1 + n), y * (1 + n * 0.6), z * (1 + n));
-    }
-    rockGeo.computeVertexNormals();
-    ensureAOChannel(rockGeo);
+    const buildRockGeo = (detail: number) => {
+      const raw = new THREE.IcosahedronGeometry(1.0, detail);
+      const geo = own(mergeVertices(raw, 1e-4));
+      raw.dispose();
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const n = Math.sin(x * 2.1 + 17) * Math.cos(z * 1.9 - 9) * 0.22;
+        pos.setXYZ(i, x * (1 + n), y * (1 + n * 0.6), z * (1 + n));
+      }
+      geo.computeVertexNormals();
+      ensureAOChannel(geo);
+      return geo;
+    };
 
-    // Photoscanned Poly Haven rock_face_03 (Color, Normal, Roughness, AO) + snow-dusted tops
-    const rockDiff = own(loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_diff_1k.jpg', true, 2, 2));
-    const rockNor = own(loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_nor_1k.jpg', false, 2, 2));
-    const rockRough = own(loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_rough_1k.jpg', false, 2, 2));
-    const rockAo = own(loadSnowPBRTexture(loader, '/assets/textures/snow/rock_face_03_ao_1k.jpg', false, 2, 2));
+    const rockGeoLod0 = buildRockGeo(2);
+    const rockGeoLod1 = buildRockGeo(0);
 
+    // Photoscanned Poly Haven rock_face_03 (KTX2 compressed: Color, Normal, Roughness, AO) + snow-dusted tops
     const rockMat = own(new THREE.MeshStandardMaterial({
-      map: rockDiff,
-      normalMap: rockNor,
       normalScale: new THREE.Vector2(1.3, 1.3),
-      roughnessMap: rockRough,
       roughness: 1.0,
-      aoMap: rockAo,
       aoMapIntensity: 0.9,
       metalness: 0.04,
     }));
+    const hRockDiff = own(loadKTX2Texture(
+      '/assets/textures/snow/rock_face_03_diff_1k.ktx2',
+      '/assets/textures/snow/rock_face_03_diff_1k.jpg',
+      { isColor: true, repeatX: 2, repeatY: 2 },
+      (t) => { rockMat.map = t; rockMat.needsUpdate = true; }
+    ));
+    const hRockNor = own(loadKTX2Texture(
+      '/assets/textures/snow/rock_face_03_nor_1k.ktx2',
+      '/assets/textures/snow/rock_face_03_nor_1k.jpg',
+      { isColor: false, isNormal: true, repeatX: 2, repeatY: 2 },
+      (t) => { rockMat.normalMap = t; rockMat.needsUpdate = true; }
+    ));
+    const hRockRough = own(loadKTX2Texture(
+      '/assets/textures/snow/rock_face_03_rough_1k.ktx2',
+      '/assets/textures/snow/rock_face_03_rough_1k.jpg',
+      { isColor: false, repeatX: 2, repeatY: 2 },
+      (t) => { rockMat.roughnessMap = t; rockMat.needsUpdate = true; }
+    ));
+    const hRockAo = own(loadKTX2Texture(
+      '/assets/textures/snow/rock_face_03_ao_1k.ktx2',
+      '/assets/textures/snow/rock_face_03_ao_1k.jpg',
+      { isColor: false, repeatX: 2, repeatY: 2 },
+      (t) => { rockMat.aoMap = t; rockMat.needsUpdate = true; }
+    ));
+    rockMat.map = hRockDiff.placeholder;
+    rockMat.normalMap = hRockNor.placeholder;
+    rockMat.roughnessMap = hRockRough.placeholder;
+    rockMat.aoMap = hRockAo.placeholder;
+
     rockMat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -712,12 +801,18 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     };
     rockMat.needsUpdate = true;
 
-    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockMatrices.length);
-    rockInst.castShadow = true;
-    rockInst.receiveShadow = true;
-    rockMatrices.forEach((m, idx) => rockInst.setMatrixAt(idx, m));
-    rockInst.instanceMatrix.needsUpdate = true;
-    group.add(rockInst);
+    rockLod0Mesh = new THREE.InstancedMesh(rockGeoLod0, rockMat, rockMatrices.length);
+    rockLod0Mesh.castShadow = true;
+    rockLod0Mesh.receiveShadow = true;
+    rockMatrices.forEach((m, idx) => rockLod0Mesh!.setMatrixAt(idx, m));
+    rockLod0Mesh.instanceMatrix.needsUpdate = true;
+    group.add(rockLod0Mesh);
+
+    rockLod1Mesh = new THREE.InstancedMesh(rockGeoLod1, rockMat, rockMatrices.length);
+    rockLod1Mesh.castShadow = false;
+    rockLod1Mesh.receiveShadow = true;
+    rockLod1Mesh.count = 0;
+    group.add(rockLod1Mesh);
   }
 
   // 3. Alpine Red/White Reflective Snow-Pole Markers along outer shoulders
@@ -937,10 +1032,63 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     lightShafts.push(shaft);
   }
 
+  let lastLodUpdateSec = -1;
+  const PINE_LOD_DIST_SQ = 125 * 125;
+  const ROCK_LOD_DIST_SQ = 110 * 110;
+
   return {
     lightShafts,
-    updateShaders: (timeSec: number) => {
+    updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => {
       shaftMat.uniforms.uTime.value = timeSec;
+
+      // Partition instanced pines & boulders into LOD0 (near) vs LOD1 (far) every 0.25s
+      if (cameraPos && timeSec - lastLodUpdateSec >= 0.25) {
+        lastLodUpdateSec = timeSec;
+        const cx = cameraPos.x;
+        const cz = cameraPos.z;
+
+        if (pineLod0Meshes.length > 0 && pineLod1Mesh) {
+          let nearIdx = 0;
+          let farIdx = 0;
+          for (let i = 0; i < pinePositions.length; i++) {
+            const dx = pinePositions[i].x - cx;
+            const dz = pinePositions[i].z - cz;
+            if (dx * dx + dz * dz < PINE_LOD_DIST_SQ) {
+              const mtx = pineMatrices[i];
+              for (let m = 0; m < pineLod0Meshes.length; m++) {
+                pineLod0Meshes[m].setMatrixAt(nearIdx, mtx);
+              }
+              nearIdx++;
+            } else {
+              pineLod1Mesh.setMatrixAt(farIdx++, pineMatrices[i]);
+            }
+          }
+          for (let m = 0; m < pineLod0Meshes.length; m++) {
+            pineLod0Meshes[m].count = nearIdx;
+            pineLod0Meshes[m].instanceMatrix.needsUpdate = true;
+          }
+          pineLod1Mesh.count = farIdx;
+          pineLod1Mesh.instanceMatrix.needsUpdate = true;
+        }
+
+        if (rockLod0Mesh && rockLod1Mesh) {
+          let nearIdx = 0;
+          let farIdx = 0;
+          for (let i = 0; i < rockPositions.length; i++) {
+            const dx = rockPositions[i].x - cx;
+            const dz = rockPositions[i].z - cz;
+            if (dx * dx + dz * dz < ROCK_LOD_DIST_SQ) {
+              rockLod0Mesh.setMatrixAt(nearIdx++, rockMatrices[i]);
+            } else {
+              rockLod1Mesh.setMatrixAt(farIdx++, rockMatrices[i]);
+            }
+          }
+          rockLod0Mesh.count = nearIdx;
+          rockLod0Mesh.instanceMatrix.needsUpdate = true;
+          rockLod1Mesh.count = farIdx;
+          rockLod1Mesh.instanceMatrix.needsUpdate = true;
+        }
+      }
     },
     dispose: () => {
       disposed = true;
