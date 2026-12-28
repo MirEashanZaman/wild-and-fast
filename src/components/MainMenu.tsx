@@ -1,8 +1,22 @@
 import { motion } from 'motion/react';
-import { Flame, Flag, Gauge, Play, SlidersHorizontal, Timer, Trophy, Volume2, VolumeX } from 'lucide-react';
+import {
+  Flame,
+  Flag,
+  Gauge,
+  Lock,
+  MapPin,
+  Play,
+  SlidersHorizontal,
+  Timer,
+  Trophy,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { DEFAULT_MAP_ID, getMapVehicles, MAP_CATALOG } from '../game/maps';
 import {
   VEHICLE_SPECS,
   type BestTimeEntry,
+  type MapId,
   type QualityPreset,
   type RaceConfig,
   type RaceMode,
@@ -16,6 +30,7 @@ interface MainMenuProps {
   quality: QualityPreset;
   motionBlurEnabled: boolean;
   muted: boolean;
+  onSelectMap: (id: MapId) => void;
   onSelectVehicle: (id: VehicleId) => void;
   onChangeMode: (mode: RaceMode) => void;
   onChangeLaps: (laps: number) => void;
@@ -25,14 +40,13 @@ interface MainMenuProps {
   onStart: () => void;
 }
 
-const VEHICLE_LIST = Object.values(VEHICLE_SPECS);
-
 export function MainMenu({
   config,
   bestTimes,
   quality,
   motionBlurEnabled,
   muted,
+  onSelectMap,
   onSelectVehicle,
   onChangeMode,
   onChangeLaps,
@@ -41,8 +55,14 @@ export function MainMenu({
   onToggleMute,
   onStart,
 }: MainMenuProps) {
-  const selected = VEHICLE_SPECS[config.vehicleId];
-  const topRecords = bestTimes.slice(0, 3);
+  const activeMapId = config.mapId ?? DEFAULT_MAP_ID;
+  const activeMapMeta = MAP_CATALOG.find((m) => m.id === activeMapId) ?? MAP_CATALOG[0];
+  const { allowedVehicleIds } = getMapVehicles(activeMapId);
+  const mapVehicles = allowedVehicleIds.map((id) => VEHICLE_SPECS[id]).filter(Boolean);
+  const selected = VEHICLE_SPECS[config.vehicleId] ?? mapVehicles[0];
+  const topRecords = bestTimes
+    .filter((rec) => (rec.mapId ?? DEFAULT_MAP_ID) === activeMapId)
+    .slice(0, 3);
 
   return (
     <motion.div
@@ -62,13 +82,13 @@ export function MainMenu({
         >
           <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-black/50 px-3 py-1 text-xs font-semibold tracking-widest text-amber-300 uppercase backdrop-blur-md">
             <Flame className="h-3.5 w-3.5 text-orange-400" />
-            Mojave Canyon Rally Circuit
+            {activeMapMeta.name} &bull; {activeMapMeta.surfaceTag}
           </div>
           <h1 className="font-display mt-2 text-4xl font-bold tracking-tight text-amber-50 drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)] md:text-6xl">
             WILD <span className="text-amber-400">&amp;</span> FAST
           </h1>
           <p className="mt-1 text-sm text-amber-100/75">
-            Three.js + Rapier 3D Vehicle Suspension &bull; Desert Rally Championship
+            Three.js + JoltPhysics 3D Vehicle Simulation &bull; {activeMapMeta.subtitle}
           </p>
         </motion.div>
 
@@ -111,48 +131,97 @@ export function MainMenu({
         transition={{ type: 'spring', stiffness: 240, damping: 24, delay: 0.08 }}
         className="pointer-events-auto grid grid-cols-1 gap-4 lg:grid-cols-12"
       >
-        {/* Vehicle Selector Cards */}
-        <div className="hud-panel rounded-2xl p-4 lg:col-span-7">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="font-display text-xs font-semibold tracking-widest text-amber-300 uppercase">
-              Select Desert Machine
-            </span>
-            <span className="text-xs text-amber-100/65">{selected.subtitle}</span>
+        {/* Map & Vehicle Selector Panel */}
+        <div className="hud-panel flex flex-col gap-3 rounded-2xl p-4 lg:col-span-7">
+          {/* Map Selector Strip */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-display flex items-center gap-1.5 text-xs font-semibold tracking-widest text-amber-300 uppercase">
+                <MapPin className="h-3.5 w-3.5" />
+                Select Circuit
+              </span>
+              <span className="text-[11px] text-amber-100/65">{activeMapMeta.vehicleClassLabel}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {MAP_CATALOG.map((m) => {
+                const active = m.id === activeMapId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={!m.available}
+                    onClick={() => m.available && onSelectMap(m.id)}
+                    className={`relative rounded-xl border px-3 py-2 text-left transition ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_20px_rgba(245,158,11,0.16)]'
+                        : m.available
+                          ? 'cursor-pointer border-white/10 bg-black/25 hover:border-amber-300/40 hover:bg-black/40'
+                          : 'cursor-not-allowed border-white/5 bg-black/20 opacity-55'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: m.accentColor }}
+                      />
+                      {!m.available && (
+                        <span className="inline-flex items-center gap-1 text-[9px] font-bold tracking-wider text-amber-100/60 uppercase">
+                          <Lock className="h-2.5 w-2.5" />
+                          Soon
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-display mt-1 text-sm font-bold text-amber-50">{m.name}</div>
+                    <div className="text-[10px] text-amber-100/60">{m.surfaceTag}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            {VEHICLE_LIST.map((v) => {
-              const active = v.id === config.vehicleId;
-              return (
-                <button
-                  key={v.id}
-                  onClick={() => onSelectVehicle(v.id)}
-                  className={`group relative cursor-pointer rounded-xl border p-3 text-left transition ${
-                    active
-                      ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_24px_rgba(245,158,11,0.18)]'
-                      : 'border-white/10 bg-black/25 hover:border-amber-300/40 hover:bg-black/40'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className="h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: v.accentColor }}
-                    />
-                    <span className="font-mono-num text-[11px] text-amber-200/70">
-                      {v.maxSpeedKmh} KM/H
-                    </span>
-                  </div>
-                  <div className="font-display mt-1.5 text-base font-bold text-amber-50">
-                    {v.name}
-                  </div>
-                  <div className="mt-2 space-y-1.5">
-                    <StatBar label="SPD" value={v.stats.topSpeed} color={v.accentColor} />
-                    <StatBar label="ACC" value={v.stats.acceleration} color={v.accentColor} />
-                    <StatBar label="HND" value={v.stats.handling} color={v.accentColor} />
-                  </div>
-                </button>
-              );
-            })}
+          {/* Vehicle Selector Cards */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-display text-xs font-semibold tracking-widest text-amber-300 uppercase">
+                Select Machine
+              </span>
+              <span className="text-xs text-amber-100/65">{selected.subtitle}</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {mapVehicles.map((v) => {
+                const active = v.id === config.vehicleId;
+                return (
+                  <button
+                    key={v.id}
+                    onClick={() => onSelectVehicle(v.id)}
+                    className={`group relative cursor-pointer rounded-xl border p-3 text-left transition ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_24px_rgba(245,158,11,0.18)]'
+                        : 'border-white/10 bg-black/25 hover:border-amber-300/40 hover:bg-black/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: v.accentColor }}
+                      />
+                      <span className="font-mono-num text-[11px] text-amber-200/70">
+                        {v.maxSpeedKmh} KM/H &bull; {v.mass} KG
+                      </span>
+                    </div>
+                    <div className="font-display mt-1.5 text-base font-bold text-amber-50">
+                      {v.name}
+                    </div>
+                    <div className="mt-2 space-y-1.5">
+                      <StatBar label="SPD" value={v.stats.topSpeed} color={v.accentColor} />
+                      <StatBar label="ACC" value={v.stats.acceleration} color={v.accentColor} />
+                      <StatBar label="HND" value={v.stats.handling} color={v.accentColor} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -254,7 +323,7 @@ export function MainMenu({
             className="hud-accent-stripe font-display mt-4 flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl py-3.5 text-lg font-bold tracking-wider text-stone-950 uppercase shadow-[0_10px_30px_rgba(234,88,12,0.45)] transition hover:scale-[1.015] hover:brightness-110 active:scale-[0.985]"
           >
             <Play className="h-5 w-5 fill-stone-950" />
-            Launch Desert Rally
+            Launch {activeMapMeta.name}
           </button>
         </div>
       </motion.div>
