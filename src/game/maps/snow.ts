@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ensureAOChannel } from '../shaders';
+import { createVolumetricShaftMaterial, ensureAOChannel } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -478,7 +478,7 @@ export const SNOW_MAP_CONFIG: MapConfig = {
     sunColor: '#eef6ff',
     sunIntensity: 2.9,
     exposure: 0.90,
-    enableLightShafts: false,
+    enableLightShafts: true,
     colorGrade: {
       exposure: 1.0,
       contrast: 1.05,
@@ -922,8 +922,26 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     group.add(railInst);
   }
 
+  // 7. Cheap Fake Alpine Light Shafts (5 additive cool-blue sunbeams, disabled automatically on Low)
+  const lightShafts: THREE.Mesh[] = [];
+  const shaftMat = own(createVolumetricShaftMaterial('#cce8ff', 0.13));
+  const shaftGeo = own(new THREE.CylinderGeometry(4.5, 13.5, 92, 12, 1, true));
+  const shaftTs = [0.04, 0.24, 0.42, 0.64, 0.84];
+  for (let i = 0; i < shaftTs.length; i++) {
+    const pt = curve.getPointAt(shaftTs[i]);
+    const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+    const side = i % 2 === 0 ? 1 : -1;
+    shaft.position.set(pt.x + side * 26, pt.y + 34, pt.z - 18);
+    shaft.renderOrder = 3;
+    group.add(shaft);
+    lightShafts.push(shaft);
+  }
+
   return {
-    lightShafts: [],
+    lightShafts,
+    updateShaders: (timeSec: number) => {
+      shaftMat.uniforms.uTime.value = timeSec;
+    },
     dispose: () => {
       disposed = true;
       for (const r of localDisposables) {

@@ -208,7 +208,10 @@ export function applyFresnelEffect(
  * Cheap Fake Volumetric Light Shafts:
  * Additive atmospheric sunbeams streaming through canyon arches & across dunes.
  */
-export function createVolumetricShaftMaterial(): THREE.ShaderMaterial {
+export function createVolumetricShaftMaterial(
+  colorHex = '#ffcf87',
+  intensity = 0.16
+): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -216,8 +219,8 @@ export function createVolumetricShaftMaterial(): THREE.ShaderMaterial {
     blending: THREE.AdditiveBlending,
     uniforms: {
       uTime: { value: 0 },
-      uColor: { value: new THREE.Color('#ffcf87') },
-      uIntensity: { value: 0.16 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uIntensity: { value: intensity },
     },
     vertexShader: `
       varying vec2 vUv;
