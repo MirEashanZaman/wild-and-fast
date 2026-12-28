@@ -22,6 +22,9 @@ export class DesertAudioEngine {
   private nitroWhooshFilter: BiquadFilterNode | null = null;
   private nitroWhooshGain: GainNode | null = null;
 
+  private skidBaseFreq = 750;
+  private skidQ = 1.4;
+
   public muted = false;
   private initialized = false;
 
@@ -79,8 +82,8 @@ export class DesertAudioEngine {
 
     this.skidFilter = this.ctx.createBiquadFilter();
     this.skidFilter.type = 'bandpass';
-    this.skidFilter.frequency.value = 950;
-    this.skidFilter.Q.value = 1.4;
+    this.skidFilter.frequency.value = this.skidBaseFreq;
+    this.skidFilter.Q.value = this.skidQ;
 
     this.skidGain = this.ctx.createGain();
     this.skidGain.gain.value = 0;
@@ -120,6 +123,15 @@ export class DesertAudioEngine {
     }
   }
 
+  /** Applies map-specific tire skid surface timbre (sand / snow / asphalt / mud) */
+  public applyMapSounds(sounds: { skidBaseFreq: number; skidQ: number }) {
+    this.skidBaseFreq = sounds.skidBaseFreq;
+    this.skidQ = sounds.skidQ;
+    if (this.skidFilter) {
+      this.skidFilter.Q.value = sounds.skidQ;
+    }
+  }
+
   public update(
     rpm: number,
     speedKmh: number,
@@ -149,10 +161,10 @@ export class DesertAudioEngine {
     this.engineFilter.frequency.setTargetAtTime(240 + rpm * 1100 + nitroLevel * 420, now, 0.05);
     this.engineGain.gain.setTargetAtTime(0.14 + rpm * 0.14, now, 0.05);
 
-    // Sand drift noise
+    // Surface drift noise (frequency & resonance tailored per map surface)
     const targetSkid = isDrifting ? Math.min(0.24, 0.08 + (speedKmh / 180) * 0.16) : 0;
     this.skidGain?.gain.setTargetAtTime(targetSkid, now, 0.06);
-    this.skidFilter?.frequency.setTargetAtTime(750 + speedKmh * 4.5, now, 0.06);
+    this.skidFilter?.frequency.setTargetAtTime(this.skidBaseFreq + speedKmh * 4.5, now, 0.06);
 
     // Nitro turbine + rushing jet whoosh (smooth ramp on start & quick fade on release)
     this.boostGain?.gain.setTargetAtTime(nitroLevel * 0.055, now, 0.06);
