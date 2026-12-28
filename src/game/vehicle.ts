@@ -49,10 +49,74 @@ export function getDistinctAILiveryColors(playerVehicleId: VehicleId): string[] 
 const gltfLoader = createGLTFLoader();
 const glbCache = new Map<string, Promise<THREE.Group>>();
 
+/**
+ * Bakes any SkinnedMesh inside a loaded car GLB (e.g. yaris_wrc.glb, i20_wrc.glb) into a
+ * regular static THREE.Mesh once at cache time.
+ * Fixes invisible car bodies caused by Object3D.clone(true) detaching skeleton bone references,
+ * allows clean 4-wheel extraction & spinning/steering, and eliminates per-frame GPU skinning cost.
+ */
+function bakeSkinnedMeshesToStatic(root: THREE.Group): void {
+  root.updateMatrixWorld(true);
+  const skinnedMeshes: THREE.SkinnedMesh[] = [];
+  root.traverse((obj) => {
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      skinnedMeshes.push(obj as THREE.SkinnedMesh);
+    }
+  });
+  if (skinnedMeshes.length === 0) return;
+
+  const v = new THREE.Vector3();
+  for (const sm of skinnedMeshes) {
+    sm.skeleton.update();
+    const srcGeo = sm.geometry;
+    const bakedGeo = srcGeo.clone();
+    const posAttr = bakedGeo.attributes.position;
+    if (posAttr && bakedGeo.attributes.skinIndex && bakedGeo.attributes.skinWeight) {
+      for (let i = 0; i < posAttr.count; i++) {
+        v.fromBufferAttribute(posAttr, i);
+        sm.applyBoneTransform(i, v);
+        posAttr.setXYZ(i, v.x, v.y, v.z);
+      }
+      posAttr.needsUpdate = true;
+      bakedGeo.deleteAttribute('skinIndex');
+      bakedGeo.deleteAttribute('skinWeight');
+      bakedGeo.computeBoundingBox();
+      bakedGeo.computeBoundingSphere();
+    }
+
+    const staticMesh = new THREE.Mesh(bakedGeo, sm.material);
+    staticMesh.name = sm.name;
+    staticMesh.position.copy(sm.position);
+    staticMesh.quaternion.copy(sm.quaternion);
+    staticMesh.scale.copy(sm.scale);
+    staticMesh.visible = sm.visible;
+    staticMesh.castShadow = sm.castShadow;
+    staticMesh.receiveShadow = sm.receiveShadow;
+
+    const parent = sm.parent;
+    if (parent) {
+      parent.add(staticMesh);
+      parent.remove(sm);
+    }
+    srcGeo.dispose();
+  }
+  root.updateMatrixWorld(true);
+}
+
 function loadCarGLB(url: string): Promise<THREE.Group> {
   let cached = glbCache.get(url);
   if (!cached) {
-    cached = gltfLoader.loadAsync(url).then((gltf) => gltf.scene);
+    cached = gltfLoader
+      .loadAsync(url)
+      .then((gltf) => {
+        bakeSkinnedMeshesToStatic(gltf.scene);
+        return gltf.scene;
+      })
+      .catch((err) => {
+        glbCache.delete(url);
+        console.error('[Vehicle GLB Load Error]', url, err);
+        throw err;
+      });
     glbCache.set(url, cached);
   }
   return cached.then((scene) => scene.clone(true));
@@ -601,7 +665,8 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
         }
       }
     })
-    .catch(() => {
+    .catch((err) => {
+      console.error('[Vehicle Build Error]', spec.id, carGlbUrl, err);
       // Fallback wheels remain visible if GLB fails
     });
 
