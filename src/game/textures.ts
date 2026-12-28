@@ -389,3 +389,154 @@ export function createDesertSkyDome(): THREE.Mesh {
 
   return new THREE.Mesh(skyGeo, skyMat);
 }
+
+/** Crisp alpine winter sky dome fallback (cobalt zenith -> pale ice horizon -> bright winter sun) */
+export function createAlpineSkyDome(): THREE.Mesh {
+  const skyGeo = new THREE.SphereGeometry(950, 32, 24);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      topColor: { value: new THREE.Color('#1d4e89') },
+      midColor: { value: new THREE.Color('#7db4e0') },
+      horizonColor: { value: new THREE.Color('#d8ecfa') },
+      sunDir: { value: new THREE.Vector3(-0.42, 0.36, -0.83).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vWorldPosition;
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPosition.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 midColor;
+      uniform vec3 horizonColor;
+      uniform vec3 sunDir;
+      varying vec3 vWorldPosition;
+      void main() {
+        vec3 dir = normalize(vWorldPosition);
+        float h = clamp(dir.y, 0.0, 1.0);
+        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.26, h));
+        col = mix(col, topColor, smoothstep(0.20, 0.84, h));
+
+        float sunAmt = max(dot(dir, sunDir), 0.0);
+        col += vec3(0.75, 0.88, 1.0) * pow(sunAmt, 14.0) * 0.45;
+        col += vec3(1.65, 1.75, 1.95) * smoothstep(0.9968, 0.9993, sunAmt) * 1.4;
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  return new THREE.Mesh(skyGeo, skyMat);
+}
+
+/** Alpine Frost Start/Finish banner (glacial cyan & crisp alpine navy) */
+export function createAlpineCheckeredBannerTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512);
+  canvas.height = 128;
+
+  const cell = 32;
+  for (let y = 0; y < 128; y += cell) {
+    for (let x = 0; x < 512; x += cell) {
+      const dark = (x / cell + y / cell) % 2 === 0;
+      ctx.fillStyle = dark ? '#0f172a' : '#e0f2fe';
+      ctx.fillRect(x, y, cell, cell);
+    }
+  }
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+  ctx.fillRect(0, 32, 512, 64);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(0, 32, 512, 5);
+  ctx.fillRect(0, 91, 512, 5);
+
+  ctx.fillStyle = '#f0f9ff';
+  ctx.font = 'bold 36px "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ALPINE FROST  •  START / FINISH', 256, 65);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/** Alpine Frost Checkpoint banner (glacial cyan chevrons on slate-navy plate) */
+export function createAlpineCheckpointBannerTexture(index: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512);
+  canvas.height = 96;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 512, 96);
+
+  ctx.fillStyle = '#38bdf8';
+  for (let i = -2; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * 18, 96);
+    ctx.lineTo(i * 18 + 10, 96);
+    ctx.lineTo(i * 18 + 34, 0);
+    ctx.lineTo(i * 18 + 24, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    const rx = 420 + i * 18;
+    ctx.beginPath();
+    ctx.moveTo(rx, 96);
+    ctx.lineTo(rx + 10, 96);
+    ctx.lineTo(rx + 34, 0);
+    ctx.lineTo(rx + 24, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#0c1524';
+  ctx.fillRect(92, 6, 328, 84);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(92, 6, 328, 5);
+  ctx.fillRect(92, 85, 328, 5);
+
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = 'bold 34px "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`ALPINE GATE ${String(index).padStart(2, '0')}`, 256, 50);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/** Glacial cyan alpine boost pad texture */
+export function createAlpineBoostPadTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256);
+  ctx.fillStyle = '#0c1829';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, 240, 240);
+
+  const colors = ['#0284c7', '#38bdf8', '#bae6fd'];
+  for (let i = 0; i < 3; i++) {
+    const baseY = 58 + i * 68;
+    ctx.strokeStyle = colors[i];
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(46, baseY + 34);
+    ctx.lineTo(128, baseY - 14);
+    ctx.lineTo(210, baseY + 34);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
