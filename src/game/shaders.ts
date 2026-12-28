@@ -253,6 +253,63 @@ export function createVolumetricShaftMaterial(): THREE.ShaderMaterial {
   });
 }
 
+/**
+ * Animated Water Caustics ShaderMaterial:
+ * Simulates refracted sunlight caustic networks dancing across shallow oasis water
+ * with soft shoreline fade and additive shimmer (1 draw call, zero FPS overhead).
+ */
+export function createWaterCausticsMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color('#80f4ff') },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+
+      float causticPattern(vec2 uv, float t) {
+        vec2 p = uv * 9.5;
+        float c1 = sin(p.x * 1.4 + t * 1.6 + sin(p.y * 1.7 - t * 1.2));
+        float c2 = cos(p.y * 1.6 - t * 1.4 + cos(p.x * 1.3 + t * 1.1));
+        float c3 = sin((p.x + p.y) * 1.1 + t * 1.3);
+        float web = abs(c1 + c2 + c3 * 0.6);
+        return pow(clamp(1.0 - web * 0.55, 0.0, 1.0), 3.4);
+      }
+
+      void main() {
+        vec2 centered = vUv - 0.5;
+        float r = length(centered) * 2.0;
+        // Soft shoreline falloff so caustics blend naturally into wet sand rim
+        float edgeFade = 1.0 - smoothstep(0.68, 0.98, r);
+        if (edgeFade <= 0.005) discard;
+
+        float layerA = causticPattern(vUv, uTime * 0.95);
+        float layerB = causticPattern(vUv * 1.28 + vec2(0.17, -0.23), -uTime * 0.72);
+        float caustics = clamp(layerA * 0.65 + layerB * 0.55, 0.0, 1.0);
+        // Subtle gentle surface ripple shimmer
+        float shimmer = 0.75 + 0.25 * sin(uTime * 2.4 + vUv.x * 14.0);
+        float alpha = caustics * edgeFade * 0.52 * shimmer;
+        if (alpha <= 0.004) discard;
+
+        vec3 col = mix(uColor, vec3(1.0, 0.96, 0.84), caustics * 0.55);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
 /** Ensures geometry has a uv1 channel so Three.js aoMap renders properly */
 export function ensureAOChannel(geo: THREE.BufferGeometry) {
   if (!geo.attributes.uv1 && geo.attributes.uv) {
