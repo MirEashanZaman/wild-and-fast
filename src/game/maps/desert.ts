@@ -6,6 +6,7 @@ import { createRallyRoadTextures } from '../textures';
 import {
   createBlendedDesertTerrainMaterial,
   createVolumetricShaftMaterial,
+  createWaterCausticsMaterial,
   DESERT_SUN_DIR,
   ensureAOChannel,
 } from '../shaders';
@@ -451,6 +452,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
     setPlanarReflectionsEnabled: oasisResult.setPlanarReflectionsEnabled,
     updateShaders: (timeSec: number) => {
       volumetricMat.uniforms.uTime.value = timeSec;
+      oasisResult.updateCaustics(timeSec);
     },
     dispose: () => {
       disposed = true;
@@ -564,7 +566,11 @@ function buildDesertOasis(
   y: number,
   isDisposed: () => boolean,
   own: <T extends { dispose: () => void }>(r: T) => T
-): { palmPositions: THREE.Vector3[]; setPlanarReflectionsEnabled: (enabled: boolean) => void } {
+): {
+  palmPositions: THREE.Vector3[];
+  setPlanarReflectionsEnabled: (enabled: boolean) => void;
+  updateCaustics: (timeSec: number) => void;
+} {
   // Real-time Planar Reflection mirror for the Oasis pool (Med/High), with zero-cost fallback on Low
   const reflectGeo = own(new THREE.CircleGeometry(14.5, 32));
   const reflector = new Reflector(reflectGeo, {
@@ -592,9 +598,21 @@ function buildDesertOasis(
   water.visible = false;
   parent.add(water);
 
+  // Animated refracted Water Caustics dancing across the oasis pool surface
+  const causticsGeo = own(new THREE.CircleGeometry(14.3, 32));
+  causticsGeo.rotateX(-Math.PI / 2);
+  const causticsMat = own(createWaterCausticsMaterial());
+  const causticsMesh = new THREE.Mesh(causticsGeo, causticsMat);
+  causticsMesh.position.set(x, y + 0.12, z);
+  causticsMesh.renderOrder = 2;
+  parent.add(causticsMesh);
+
   const setPlanarReflectionsEnabled = (enabled: boolean) => {
     reflector.visible = enabled;
     water.visible = !enabled;
+  };
+  const updateCaustics = (timeSec: number) => {
+    causticsMat.uniforms.uTime.value = timeSec;
   };
 
   const rimGeo = own(new THREE.RingGeometry(13.8, 17.8, 24));
@@ -671,7 +689,7 @@ function buildDesertOasis(
       // Gracefully skip if palm GLB unavailable
     });
 
-  return { palmPositions, setPlanarReflectionsEnabled };
+  return { palmPositions, setPlanarReflectionsEnabled, updateCaustics };
 }
 
 function buildRoadsideDetails(
