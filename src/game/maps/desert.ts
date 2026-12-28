@@ -4,6 +4,7 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createRallyRoadTextures } from '../textures';
 import {
+  applySubsurfaceScattering,
   createBlendedDesertTerrainMaterial,
   createVolumetricShaftMaterial,
   createWaterCausticsMaterial,
@@ -343,8 +344,13 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
   buildRoadsideDetails(group, curve, getTrackLimitsAt, own);
   buildCornerChevrons(group, curve, getTrackLimitsAt, pushBarrierClear, boulderMat, addBoxCollider, own);
 
-  // Instanced Saguaro Cacti, Desert Sagebrush Shrubs & Smooth PBR Sandstone Boulders
-  const cactusMat = own(new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 }));
+  // Instanced Saguaro Cacti (with Subsurface Scattering), Desert Shrubs & Smooth PBR Boulders
+  const cactusMat = own(applySubsurfaceScattering(
+    new THREE.MeshStandardMaterial({ color: '#3b6e38', roughness: 0.82 }),
+    '#9be15d',
+    0.45,
+    0.26
+  ));
   const shrubMat = own(new THREE.MeshStandardMaterial({ color: '#6b7042', roughness: 0.88 }));
   const dryShrubMat = own(new THREE.MeshStandardMaterial({ color: '#8a764c', roughness: 0.92 }));
 
@@ -669,7 +675,7 @@ function buildDesertOasis(
           srcMat.map.colorSpace = THREE.SRGBColorSpace;
           srcMat.map.anisotropy = 4;
         }
-        const mat = own(srcMat.clone());
+        const mat = own(applySubsurfaceScattering(srcMat.clone(), '#b5e48c', 0.52, 0.28));
         mat.roughness = 0.82;
         mat.metalness = 0.02;
         mat.side = THREE.DoubleSide;
@@ -738,12 +744,17 @@ function buildRoadsideDetails(
 
     const tex = own(new THREE.CanvasTexture(c));
     tex.colorSpace = THREE.SRGBColorSpace;
-    return own(new THREE.MeshStandardMaterial({
-      map: tex,
-      alphaTest: 0.4,
-      side: THREE.DoubleSide,
-      roughness: 0.72,
-    }));
+    return own(applySubsurfaceScattering(
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        alphaTest: 0.4,
+        side: THREE.DoubleSide,
+        roughness: 0.72,
+      }),
+      '#ffb74d',
+      0.55,
+      0.24
+    ));
   };
 
   const flagOrange = makeFeatherFlagMat('#ea580c', '#fef3c7');
