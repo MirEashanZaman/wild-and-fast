@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
-import { applySubsurfaceScattering, ensureAOChannel } from '../shaders';
+import { ensureAOChannel } from '../shaders';
+import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -306,6 +307,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     trackDisposable,
   } = ctx;
 
+  let disposed = false;
   const localDisposables: { dispose: () => void }[] = [];
   const own = <T extends { dispose: () => void }>(r: T): T => {
     localDisposables.push(r);
@@ -389,49 +391,21 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     }
   }
 
+  // Realistic instanced Pine Trees (merged to ~2 draw calls for 60 FPS!)
   if (pineMatrices.length > 0) {
-    const trunkMat = own(new THREE.MeshStandardMaterial({ color: '#4a3525', roughness: 0.92 }));
-    const needleMat = own(applySubsurfaceScattering(
-      new THREE.MeshStandardMaterial({ color: '#1b4332', roughness: 0.86 }),
-      '#52b788',
-      0.42,
-      0.22
-    ));
-    const snowCapMat = own(applySubsurfaceScattering(
-      new THREE.MeshStandardMaterial({ color: '#e8f4fc', roughness: 0.82 }),
-      '#bae6fd',
-      0.32,
-      0.2
-    ));
-
-    const trunkGeo = own(new THREE.CylinderGeometry(0.24, 0.42, 3.4, 7));
-    trunkGeo.translate(0, 1.7, 0);
-
-    const lowerConeGeo = own(new THREE.ConeGeometry(2.35, 5.2, 8));
-    lowerConeGeo.translate(0, 4.4, 0);
-
-    const upperConeGeo = own(new THREE.ConeGeometry(1.6, 4.2, 8));
-    upperConeGeo.translate(0, 7.2, 0);
-
-    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, pineMatrices.length);
-    const lowerInst = new THREE.InstancedMesh(lowerConeGeo, needleMat, pineMatrices.length);
-    const upperInst = new THREE.InstancedMesh(upperConeGeo, snowCapMat, pineMatrices.length);
-
-    trunkInst.castShadow = true;
-    lowerInst.castShadow = true;
-    lowerInst.receiveShadow = true;
-    upperInst.castShadow = true;
-    upperInst.receiveShadow = true;
-
-    pineMatrices.forEach((m, idx) => {
-      trunkInst.setMatrixAt(idx, m);
-      lowerInst.setMatrixAt(idx, m);
-      upperInst.setMatrixAt(idx, m);
-    });
-    trunkInst.instanceMatrix.needsUpdate = true;
-    lowerInst.instanceMatrix.needsUpdate = true;
-    upperInst.instanceMatrix.needsUpdate = true;
-    group.add(trunkInst, lowerInst, upperInst);
+    mountInstancedGLBProp(
+      '/assets/props/pine_tree.glb',
+      group,
+      pineMatrices,
+      {
+        targetHeight: 13.5,
+        castShadow: true,
+        receiveShadow: true,
+        foliageSssColor: '#6ee7b7',
+      },
+      () => disposed,
+      own
+    );
   }
 
   if (rockMatrices.length > 0) {
@@ -487,6 +461,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   return {
     lightShafts: [],
     dispose: () => {
+      disposed = true;
       for (const r of localDisposables) {
         r.dispose();
       }
