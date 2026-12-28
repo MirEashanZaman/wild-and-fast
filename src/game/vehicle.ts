@@ -7,7 +7,22 @@ import type { DesertTrack } from './track';
 import { applyFresnelEffect, createNitroFlameMaterial } from './shaders';
 import { createContactAOTexture } from './textures';
 
-const DETAILED_4X4_GLB_URL = '/assets/cars/off_road_4x4_racer_with_4_different_skins.glb';
+const OFFROAD_4X4_GLB_URL = '/assets/cars/off_road_4x4_racer_with_4_different_skins.glb';
+
+const VEHICLE_GLB_URLS: Record<VehicleId, string> = {
+  'dune-viper': '/assets/cars/dune_buggy.glb',
+  'baja-titan': OFFROAD_4X4_GLB_URL,
+  'mirage-gt': '/assets/cars/rally_car.glb',
+  'frost-rally': '/assets/cars/evo_rally.glb',
+  'glacier-truck': '/assets/cars/jeep_pickup.glb',
+  'polar-subie': '/assets/cars/subaru_impreza.glb',
+  'apex-v10': '/assets/cars/sports_car.glb',
+  'hemi-challenger': '/assets/cars/hellcat_muscle.glb',
+  'tokyo-drift': '/assets/cars/street_coupe.glb',
+  'ranch-pickup': '/assets/cars/vintage_pickup.glb',
+  'retro-hatch': '/assets/cars/retro_bmw.glb',
+  'turbo-hatch': '/assets/cars/dirt_truck.glb',
+};
 
 const PLAYER_LIVERY_TINTS: Record<VehicleId, string> = {
   'dune-viper': '#f59e0b', // Mojave Gold
@@ -452,17 +467,26 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
     });
   }
 
-  // Load the detailed Sketchfab Off Road 4x4 GLB, auto-fit to targetLength, tint per-racer paint,
-  // and extract all 4 real wheels into our Rapier-driven spinning & steering pivots!
-  loadCarGLB(DETAILED_4X4_GLB_URL)
+  // Load each vehicle's dedicated realistic Sketchfab GLB, auto-orient along +Z, auto-fit to targetLength,
+  // and cleanly mount either extracted 4x4 wheels or the GLB's native realistic wheels!
+  const carGlbUrl = VEHICLE_GLB_URLS[spec.id] ?? OFFROAD_4X4_GLB_URL;
+  const isOriginal4x4 = carGlbUrl === OFFROAD_4X4_GLB_URL;
+
+  loadCarGLB(carGlbUrl)
     .then((glbScene) => {
       // Guard against async race if the car was disposed before GLB resolved
       if (isDisposed) return;
 
-      // Compute natural bounds & scale cleanly to targetLength
+      // Auto-orient sideways models (where X is longer than Z) so every car faces along +/-Z
       glbScene.updateMatrixWorld(true);
-      const rawBox = new THREE.Box3().setFromObject(glbScene);
-      const rawSize = rawBox.getSize(new THREE.Vector3());
+      let rawBox = new THREE.Box3().setFromObject(glbScene);
+      let rawSize = rawBox.getSize(new THREE.Vector3());
+      if (rawSize.x > rawSize.z * 1.15) {
+        glbScene.rotation.y = Math.PI / 2;
+        glbScene.updateMatrixWorld(true);
+        rawBox = new THREE.Box3().setFromObject(glbScene);
+        rawSize = rawBox.getSize(new THREE.Vector3());
+      }
       const rawCenter = rawBox.getCenter(new THREE.Vector3());
       const scaleFactor = targetLength / Math.max(0.1, rawSize.z);
 
@@ -474,8 +498,7 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
       );
       glbScene.updateMatrixWorld(true);
 
-      // Upgrade materials: distinct glossy clearcoat paint on Exterior/Doors/Fenders,
-      // matte black rubber tires, metallic rims/cage/suspension, reflective glass!
+      // Upgrade materials for realistic PBR reflections & crisp sRGB textures
       glbScene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -491,107 +514,118 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
             srcMat.map.anisotropy = 4;
           }
 
-          if (mName.includes('exterior') || mName.includes('door_fender')) {
-            mesh.material = trackMat(applyFresnelEffect(
-              new THREE.MeshPhysicalMaterial({
+          if (isOriginal4x4) {
+            if (mName.includes('exterior') || mName.includes('door_fender')) {
+              mesh.material = trackMat(applyFresnelEffect(
+                new THREE.MeshPhysicalMaterial({
+                  map: srcMat.map,
+                  normalMap: srcMat.normalMap,
+                  roughnessMap: srcMat.roughnessMap,
+                  metalnessMap: srcMat.metalnessMap,
+                  color: paintTint,
+                  roughness: 0.26,
+                  metalness: 0.22,
+                  clearcoat: 0.92,
+                  clearcoatRoughness: 0.12,
+                  envMapIntensity: 0.95,
+                }),
+                '#ffd9a0',
+                4.2,
+                0.16
+              ));
+            } else if (mName.includes('tyre') || mName.includes('tire')) {
+              mesh.material = trackMat(new THREE.MeshStandardMaterial({
                 map: srcMat.map,
                 normalMap: srcMat.normalMap,
-                roughnessMap: srcMat.roughnessMap,
-                metalnessMap: srcMat.metalnessMap,
-                color: paintTint,
-                roughness: 0.26,
-                metalness: 0.22,
-                clearcoat: 0.92,
-                clearcoatRoughness: 0.12,
-                envMapIntensity: 0.95,
-              }),
-              '#ffd9a0',
-              4.2,
-              0.16
-            ));
-          } else if (mName.includes('tyre') || mName.includes('tire')) {
-            mesh.material = trackMat(new THREE.MeshStandardMaterial({
-              map: srcMat.map,
-              normalMap: srcMat.normalMap,
-              color: '#222226',
-              roughness: 0.9,
-              metalness: 0.08,
-              envMapIntensity: 0.35,
-            }));
-          } else if (mName.includes('rim') || mName.includes('suspension') || mName.includes('engine')) {
-            mesh.material = trackMat(new THREE.MeshStandardMaterial({
-              map: srcMat.map,
-              normalMap: srcMat.normalMap,
-              color: '#d4d4d8',
-              roughness: 0.32,
-              metalness: 0.82,
-              envMapIntensity: 1.0,
-            }));
-          } else if (mName.includes('glass')) {
-            mesh.material = trackMat(new THREE.MeshPhysicalMaterial({
-              color: '#0a1422',
-              roughness: 0.06,
-              metalness: 0.15,
-              clearcoat: 1.0,
-              envMapIntensity: 1.3,
-              transparent: true,
-              opacity: 0.82,
-            }));
+                color: '#222226',
+                roughness: 0.9,
+                metalness: 0.08,
+                envMapIntensity: 0.35,
+              }));
+            } else if (mName.includes('rim') || mName.includes('suspension') || mName.includes('engine')) {
+              mesh.material = trackMat(new THREE.MeshStandardMaterial({
+                map: srcMat.map,
+                normalMap: srcMat.normalMap,
+                color: '#d4d4d8',
+                roughness: 0.32,
+                metalness: 0.82,
+                envMapIntensity: 1.0,
+              }));
+            } else if (mName.includes('glass')) {
+              mesh.material = trackMat(new THREE.MeshPhysicalMaterial({
+                color: '#0a1422',
+                roughness: 0.06,
+                metalness: 0.15,
+                clearcoat: 1.0,
+                envMapIntensity: 1.3,
+                transparent: true,
+                opacity: 0.82,
+              }));
+            } else {
+              srcMat.envMapIntensity = 0.65;
+            }
           } else {
-            srcMat.envMapIntensity = 0.65;
+            // Preserve each realistic car GLB's original PBR paint, decals, chrome & glass
+            const clonedMat = trackMat(srcMat.clone());
+            clonedMat.envMapIntensity = Math.max(clonedMat.envMapIntensity ?? 0.75, 0.85);
+            mesh.material = clonedMat;
           }
         }
       });
 
-      // Extract clean upright wheel geometry BEFORE attaching glbScene to bodyGroup
-      // (prevents root.quaternion or FBX negative-scale mirrored wheel transforms from tilting tyres!)
-      const wheelNames = ['L_Front_Wheel', 'R_Front_Wheel', 'L_Back_Wheel', 'R_Back_Wheel'];
-      const templateWheel = glbScene.getObjectByName('L_Back_Wheel');
-      let cleanWheelTemplate: THREE.Group | null = null;
+      if (isOriginal4x4) {
+        // Extract clean upright wheel geometry BEFORE attaching glbScene to bodyGroup
+        const wheelNames = ['L_Front_Wheel', 'R_Front_Wheel', 'L_Back_Wheel', 'R_Back_Wheel'];
+        const templateWheel = glbScene.getObjectByName('L_Back_Wheel');
+        let cleanWheelTemplate: THREE.Group | null = null;
 
-      if (templateWheel) {
-        templateWheel.updateMatrixWorld(true);
-        const cloned = templateWheel.clone(true);
-        // Apply uniform glbScale directly in local space (zero parent/root rotation!)
-        cloned.position.set(0, 0, 0);
-        cloned.rotation.set(0, 0, 0);
-        cloned.scale.setScalar(scaleFactor * 0.01);
+        if (templateWheel) {
+          templateWheel.updateMatrixWorld(true);
+          const cloned = templateWheel.clone(true);
+          cloned.position.set(0, 0, 0);
+          cloned.rotation.set(0, 0, 0);
+          cloned.scale.setScalar(scaleFactor * 0.01);
 
-        const wrapper = new THREE.Group();
-        wrapper.add(cloned);
-        wrapper.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(wrapper);
-        const size = box.getSize(new THREE.Vector3());
-        const center = box.getCenter(new THREE.Vector3());
-        cloned.position.sub(center);
+          const wrapper = new THREE.Group();
+          wrapper.add(cloned);
+          wrapper.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(wrapper);
+          const size = box.getSize(new THREE.Vector3());
+          const center = box.getCenter(new THREE.Vector3());
+          cloned.position.sub(center);
 
-        // Normalize wheel radius to match Rapier physics spec.wheelRadius
-        const currentRadius = Math.max(0.05, Math.max(size.y, size.z) * 0.5);
-        const radiusAdjust = (spec.wheelRadius * 1.04) / currentRadius;
-        wrapper.scale.setScalar(radiusAdjust);
-        cleanWheelTemplate = wrapper;
-      }
+          const currentRadius = Math.max(0.05, Math.max(size.y, size.z) * 0.5);
+          const radiusAdjust = (spec.wheelRadius * 1.04) / currentRadius;
+          wrapper.scale.setScalar(radiusAdjust);
+          cleanWheelTemplate = wrapper;
+        }
 
-      // Remove all 4 original FBX wheel nodes (which had mirrored/tilted transforms) from glbScene
-      for (const name of wheelNames) {
-        const node = glbScene.getObjectByName(name);
-        if (node) node.parent?.remove(node);
-      }
+        for (const name of wheelNames) {
+          const node = glbScene.getObjectByName(name);
+          if (node) node.parent?.remove(node);
+        }
 
-      bodyGroup.add(glbScene);
+        bodyGroup.add(glbScene);
 
-      // Mount 4 perfectly vertical, symmetrical, axle-centered GLB wheels onto our Rapier pivots
-      if (cleanWheelTemplate) {
-        for (let idx = 0; idx < 4; idx++) {
-          const wheelInstance = cleanWheelTemplate.clone(true);
-          // Flip right-side wheels 180 deg around Y so alloy rims face outward on both sides
-          if (idx === 1 || idx === 3) {
-            wheelInstance.rotation.y = Math.PI;
+        if (cleanWheelTemplate) {
+          for (let idx = 0; idx < 4; idx++) {
+            const wheelInstance = cleanWheelTemplate.clone(true);
+            if (idx === 1 || idx === 3) {
+              wheelInstance.rotation.y = Math.PI;
+            }
+            const targetSpin = wheels[idx].spinGroup;
+            const fb = targetSpin.getObjectByName('fallback-wheel');
+            if (fb) targetSpin.remove(fb);
+            targetSpin.add(wheelInstance);
           }
+        }
+      } else {
+        // For dedicated realistic car GLBs, use the model's native detailed wheels and hide fallback cylinders
+        bodyGroup.add(glbScene);
+        for (let idx = 0; idx < 4; idx++) {
           const targetSpin = wheels[idx].spinGroup;
           const fb = targetSpin.getObjectByName('fallback-wheel');
-          if (fb) targetSpin.remove(fb);
-          targetSpin.add(wheelInstance);
+          if (fb) fb.visible = false;
         }
       }
     })
