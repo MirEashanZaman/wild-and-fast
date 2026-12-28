@@ -1,3 +1,5 @@
+export type MapId = 'desert' | 'snow' | 'city' | 'rural';
+
 export type VehicleId = 'dune-viper' | 'baja-titan' | 'mirage-gt';
 
 export type GamePhase = 'menu' | 'countdown' | 'racing' | 'paused' | 'finished';
@@ -141,6 +143,7 @@ export interface RacerMarker {
 }
 
 export interface RaceConfig {
+  mapId?: MapId;
   vehicleId: VehicleId;
   totalLaps: number;
   mode: RaceMode;
@@ -183,6 +186,7 @@ export interface TelemetrySnapshot {
 }
 
 export interface BestTimeEntry {
+  mapId?: MapId;
   vehicleId: VehicleId;
   mode: RaceMode;
   totalLaps: number;
