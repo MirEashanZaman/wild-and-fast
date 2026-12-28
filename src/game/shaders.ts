@@ -737,6 +737,10 @@ export function createColorGradePass(): ShaderPass {
       uHeatStrength: { value: 0.75 },
       uNitroHeat: { value: 0.0 },
       uNitroUv: { value: new THREE.Vector2(0.5, 0.36) },
+      uFogColor: { value: new THREE.Color('#d89e6a') },
+      uSunGlowColor: { value: new THREE.Color('#ffd39a') },
+      uSunScreenUv: { value: new THREE.Vector2(0.65, 0.72) },
+      uVolumetricFogStrength: { value: 0.24 },
       uExposure: { value: 1.02 },
       uContrast: { value: 1.02 },
       uSaturation: { value: 1.1 },
@@ -755,6 +759,10 @@ export function createColorGradePass(): ShaderPass {
       uniform float uHeatStrength;
       uniform float uNitroHeat;
       uniform vec2 uNitroUv;
+      uniform vec3 uFogColor;
+      uniform vec3 uSunGlowColor;
+      uniform vec2 uSunScreenUv;
+      uniform float uVolumetricFogStrength;
       uniform float uExposure;
       uniform float uContrast;
       uniform float uSaturation;
@@ -790,6 +798,22 @@ export function createColorGradePass(): ShaderPass {
         vec4 tex = texture2D(tDiffuse, clamp(sampleUv, 0.001, 0.999));
         // Linear-space safe color grading (OutputPass handles single ACES tone mapping + sRGB)
         vec3 col = max(tex.rgb * uExposure, 0.0);
+
+        // Atmospheric Volumetric Fog & directional Mie sun-scattering haze along horizon band
+        if (uVolumetricFogStrength > 0.002) {
+          float horizonFog = smoothstep(0.24, 0.52, vUv.y) * (1.0 - smoothstep(0.56, 0.88, vUv.y));
+          float driftWave = 0.85 + 0.15 * sin(vUv.x * 7.5 + uTime * 0.35 + sin(vUv.y * 12.0));
+          float fogMask = horizonFog * driftWave * uVolumetricFogStrength;
+          // Protect foreground car silhouette so vehicle stays crisp
+          float carProtect = smoothstep(0.14, 0.36, length((vUv - vec2(0.5, 0.34)) * vec2(1.0, 1.35)));
+          fogMask *= carProtect;
+
+          float sunDist = length((vUv - uSunScreenUv) * vec2(1.4, 1.0));
+          float mieGlow = exp(-sunDist * 3.4) * smoothstep(0.28, 0.65, vUv.y) * uVolumetricFogStrength * 0.55;
+
+          col = mix(col, uFogColor, clamp(fogMask * 0.45, 0.0, 0.28));
+          col += uSunGlowColor * mieGlow * 0.32;
+        }
 
         // Linear-safe contrast curve (deepens shadows without lifting black level)
         col = pow(col, vec3(uContrast));
