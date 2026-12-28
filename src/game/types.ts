@@ -429,6 +429,7 @@ export interface TelemetrySnapshot {
   onShoulder: boolean;
   offTrack: boolean;
   offTrackSeconds: number;
+  surfaceHazard?: 'ice' | 'mud' | 'wet' | null;
   cameraMode: CameraMode;
   quality: QualityPreset;
   motionBlurEnabled: boolean;
