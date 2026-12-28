@@ -745,6 +745,8 @@ export function createColorGradePass(): ShaderPass {
       uContrast: { value: 1.02 },
       uSaturation: { value: 1.1 },
       uVignette: { value: 0.18 },
+      uShadowTint: { value: new THREE.Vector3(0.95, 0.96, 1.03) },
+      uHighlightTint: { value: new THREE.Vector3(1.05, 1.00, 0.92) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -767,6 +769,8 @@ export function createColorGradePass(): ShaderPass {
       uniform float uContrast;
       uniform float uSaturation;
       uniform float uVignette;
+      uniform vec3 uShadowTint;
+      uniform vec3 uHighlightTint;
       varying vec2 vUv;
 
       void main() {
@@ -818,11 +822,9 @@ export function createColorGradePass(): ShaderPass {
         // Linear-safe contrast curve (deepens shadows without lifting black level)
         col = pow(col, vec3(uContrast));
 
-        // Subtle warm golden-hour tint in highlights, crisp shadows
+        // Per-map split-toning in shadows & highlights
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        vec3 shadowTint = vec3(0.95, 0.96, 1.03);
-        vec3 highlightTint = vec3(1.05, 1.00, 0.92);
-        col *= mix(shadowTint, highlightTint, smoothstep(0.08, 0.65, luma));
+        col *= mix(uShadowTint, uHighlightTint, smoothstep(0.08, 0.65, luma));
 
         // Saturation lift
         vec3 gray = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
