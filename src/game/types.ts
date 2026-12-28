@@ -6,7 +6,10 @@ export type VehicleId =
   | 'mirage-gt'
   | 'frost-rally'
   | 'glacier-truck'
-  | 'polar-subie';
+  | 'polar-subie'
+  | 'apex-v10'
+  | 'hemi-challenger'
+  | 'tokyo-drift';
 
 export type GamePhase = 'menu' | 'countdown' | 'racing' | 'paused' | 'finished';
 
@@ -207,6 +210,87 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
       acceleration: 91,
       handling: 92,
       offroad: 86,
+    },
+  },
+  'apex-v10': {
+    id: 'apex-v10',
+    name: 'Apex V10 Spyder',
+    subtitle: 'Lightweight Twin-Turbo Sports Car',
+    accentColor: '#c084fc',
+    bodyColor: '#9333ea',
+    secondaryColor: '#0f172a',
+    mass: 1060,
+    engineForce: 5400,
+    brakeForce: 118,
+    maxSpeedKmh: 232,
+    maxSteerAngle: 0.50,
+    suspensionRestLength: 0.34,
+    suspensionStiffness: 44,
+    suspensionCompression: 4.8,
+    suspensionRelaxation: 5.2,
+    wheelRadius: 0.42,
+    wheelWidth: 0.36,
+    frictionSlip: 2.55,
+    boostForce: 6400,
+    stats: {
+      topSpeed: 99,
+      acceleration: 95,
+      handling: 97,
+      offroad: 62,
+    },
+  },
+  'hemi-challenger': {
+    id: 'hemi-challenger',
+    name: 'V8 Hellcat Muscle',
+    subtitle: 'Supercharged Street Muscle Car',
+    accentColor: '#f43f5e',
+    bodyColor: '#be123c',
+    secondaryColor: '#18181b',
+    mass: 1520,
+    engineForce: 6800,
+    brakeForce: 112,
+    maxSpeedKmh: 222,
+    maxSteerAngle: 0.46,
+    suspensionRestLength: 0.38,
+    suspensionStiffness: 40,
+    suspensionCompression: 4.6,
+    suspensionRelaxation: 5.0,
+    wheelRadius: 0.44,
+    wheelWidth: 0.38,
+    frictionSlip: 2.25,
+    boostForce: 7200,
+    stats: {
+      topSpeed: 95,
+      acceleration: 98,
+      handling: 82,
+      offroad: 65,
+    },
+  },
+  'tokyo-drift': {
+    id: 'tokyo-drift',
+    name: 'Kuro GT-R Twin',
+    subtitle: 'Night Street Drift Sports Coupe',
+    accentColor: '#22d3ee',
+    bodyColor: '#0891b2',
+    secondaryColor: '#111827',
+    mass: 1240,
+    engineForce: 5600,
+    brakeForce: 115,
+    maxSpeedKmh: 226,
+    maxSteerAngle: 0.51,
+    suspensionRestLength: 0.36,
+    suspensionStiffness: 42,
+    suspensionCompression: 4.7,
+    suspensionRelaxation: 5.1,
+    wheelRadius: 0.43,
+    wheelWidth: 0.36,
+    frictionSlip: 2.4,
+    boostForce: 6600,
+    stats: {
+      topSpeed: 96,
+      acceleration: 94,
+      handling: 94,
+      offroad: 68,
     },
   },
 };
