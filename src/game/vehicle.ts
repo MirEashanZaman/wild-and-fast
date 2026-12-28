@@ -10,18 +10,26 @@ import { createContactAOTexture } from './textures';
 const OFFROAD_4X4_GLB_URL = '/assets/cars/off_road_4x4_racer_with_4_different_skins.glb';
 
 const VEHICLE_GLB_URLS: Record<VehicleId, string> = {
-  'dune-viper': '/assets/cars/dune_buggy.glb',
+  'dune-viper': '/assets/cars/willys_buggy.glb',
   'baja-titan': OFFROAD_4X4_GLB_URL,
   'mirage-gt': '/assets/cars/rally_car.glb',
   'frost-rally': '/assets/cars/evo_rally.glb',
-  'glacier-truck': '/assets/cars/jeep_pickup.glb',
+  'glacier-truck': '/assets/cars/arctic_pickup.glb',
   'polar-subie': '/assets/cars/subaru_impreza.glb',
-  'apex-v10': '/assets/cars/sports_car.glb',
-  'hemi-challenger': '/assets/cars/hellcat_muscle.glb',
-  'tokyo-drift': '/assets/cars/street_coupe.glb',
-  'ranch-pickup': '/assets/cars/vintage_pickup.glb',
-  'retro-hatch': '/assets/cars/retro_bmw.glb',
-  'turbo-hatch': '/assets/cars/dirt_truck.glb',
+  'apex-v10': '/assets/cars/car_pack.glb',
+  'hemi-challenger': '/assets/cars/car_pack.glb',
+  'tokyo-drift': '/assets/cars/car_pack.glb',
+  'ranch-pickup': '/assets/cars/car_pack.glb',
+  'retro-hatch': '/assets/cars/car_pack.glb',
+  'turbo-hatch': '/assets/cars/lancia_rallye.glb',
+};
+
+const CAR_PACK_BODY_NAMES: Partial<Record<VehicleId, string>> = {
+  'apex-v10': 'Sport body',
+  'hemi-challenger': 'Sedan Body',
+  'tokyo-drift': 'Coupe Body',
+  'ranch-pickup': 'Pickup Body',
+  'retro-hatch': 'Hatchback Body',
 };
 
 const PLAYER_LIVERY_TINTS: Record<VehicleId, string> = {
@@ -473,11 +481,17 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
   // and cleanly mount either extracted 4x4 wheels or the GLB's native realistic wheels!
   const carGlbUrl = VEHICLE_GLB_URLS[spec.id] ?? OFFROAD_4X4_GLB_URL;
   const isOriginal4x4 = carGlbUrl === OFFROAD_4X4_GLB_URL;
+  const packBodyName = CAR_PACK_BODY_NAMES[spec.id];
 
   loadCarGLB(carGlbUrl)
     .then((glbScene) => {
       // Guard against async race if the car was disposed before GLB resolved
       if (isDisposed) return;
+
+      // If this vehicle comes from the multi-car pack GLB, isolate ONLY its body + its 4 wheels
+      if (packBodyName) {
+        isolatePackVehicle(glbScene, packBodyName);
+      }
 
       // Auto-orient sideways models (where X is longer than Z) so every car faces along +/-Z
       glbScene.updateMatrixWorld(true);
@@ -566,6 +580,24 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
             } else {
               srcMat.envMapIntensity = 0.65;
             }
+          } else if (packBodyName && mName.includes('body')) {
+            // Distinct glossy clearcoat paint for each car extracted from the CC-BY car pack
+            mesh.material = trackMat(applyFresnelEffect(
+              new THREE.MeshPhysicalMaterial({
+                map: srcMat.map,
+                normalMap: srcMat.normalMap,
+                roughnessMap: srcMat.roughnessMap,
+                color: paintTint,
+                roughness: 0.24,
+                metalness: 0.26,
+                clearcoat: 0.92,
+                clearcoatRoughness: 0.10,
+                envMapIntensity: 0.95,
+              }),
+              '#dbeafe',
+              4.0,
+              0.15
+            ));
           } else {
             // Preserve each realistic car GLB's original PBR paint, decals, chrome & glass
             const clonedMat = trackMat(srcMat.clone());
@@ -643,6 +675,44 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
     exhaustOffsets,
     dispose,
   };
+}
+
+/**
+ * Isolates a single vehicle body + its 4 closest Wheel_* nodes from a multi-car GLB pack
+ * (generic_passenger_car_pack.glb), removing all other sibling cars before scaling & wheel extraction.
+ */
+function isolatePackVehicle(glbScene: THREE.Group, bodyName: string) {
+  glbScene.updateMatrixWorld(true);
+  const bodyNode = glbScene.getObjectByName(bodyName);
+  if (!bodyNode || !bodyNode.parent) return;
+
+  const parent = bodyNode.parent;
+  const bodyBox = new THREE.Box3().setFromObject(bodyNode);
+  const bodyCenter = bodyBox.getCenter(new THREE.Vector3());
+
+  const wheelCandidates: { obj: THREE.Object3D; distSq: number }[] = [];
+  for (const child of parent.children) {
+    if (child === bodyNode) continue;
+    if (/^wheel/i.test(child.name)) {
+      const wBox = new THREE.Box3().setFromObject(child);
+      if (wBox.isEmpty()) continue;
+      const wCenter = wBox.getCenter(new THREE.Vector3());
+      wheelCandidates.push({ obj: child, distSq: wCenter.distanceToSquared(bodyCenter) });
+    }
+  }
+  wheelCandidates.sort((a, b) => a.distSq - b.distSq);
+
+  const keep = new Set<THREE.Object3D>([bodyNode]);
+  for (let i = 0; i < Math.min(4, wheelCandidates.length); i++) {
+    keep.add(wheelCandidates[i].obj);
+  }
+
+  for (const child of [...parent.children]) {
+    if (!keep.has(child)) {
+      parent.remove(child);
+    }
+  }
+  glbScene.updateMatrixWorld(true);
 }
 
 interface ExtractedWheel {
