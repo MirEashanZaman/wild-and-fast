@@ -19,6 +19,9 @@ const PLAYER_LIVERY_TINTS: Record<VehicleId, string> = {
   'apex-v10': '#a855f7', // Neon Violet
   'hemi-challenger': '#e11d48', // Muscle Crimson
   'tokyo-drift': '#06b6d4', // Street Cyan
+  'ranch-pickup': '#15803d', // Ranch Forest Green
+  'retro-hatch': '#eab308', // Vintage Mustard
+  'turbo-hatch': '#dc2626', // Classic GTI Red
 };
 
 const ALL_AI_LIVERY_TINTS = ['#22c55e', '#3b82f6', '#a855f7', '#f97316', '#dc2626', '#f59e0b'];
