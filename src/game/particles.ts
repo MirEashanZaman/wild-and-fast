@@ -43,8 +43,9 @@ export class DesertParticleSystem {
   private readonly driftColor = new THREE.Color('#e8c394');
   private readonly nitroColor = new THREE.Color('#ff8c32');
 
-  // Ambient soft circular sun-lit desert dust motes
+  // Ambient soft circular sun-lit desert dust motes / snowfall / rain
   private windMotes: THREE.Points;
+  private moteMode: 'wind' | 'snow' | 'rain' | 'none' = 'wind';
   private readonly moteCount = 260;
   private readonly moteBox = 72;
 
@@ -181,7 +182,24 @@ export class DesertParticleSystem {
   public setQuality(preset: QualityPreset, pixelRatio: number) {
     this.activeBudget = preset === 'low' ? 180 : preset === 'medium' ? 360 : this.maxCount;
     this.material.uniforms.uPixelRatio.value = pixelRatio;
-    this.windMotes.visible = preset !== 'low';
+    this.windMotes.visible = preset !== 'low' && this.moteMode !== 'none';
+  }
+
+  /** Applies map-specific weather palette and ambient particle motion (wind / snow / rain) */
+  public applyMapWeather(weather: {
+    dustColor: string;
+    driftColor: string;
+    ambientMoteColor: string;
+    ambientMoteMode: 'wind' | 'snow' | 'rain' | 'none';
+  }) {
+    this.sandColor.set(weather.dustColor);
+    this.driftColor.set(weather.driftColor);
+    this.moteMode = weather.ambientMoteMode;
+    const mat = this.windMotes.material as THREE.PointsMaterial;
+    mat.color.set(weather.ambientMoteColor);
+    mat.size = weather.ambientMoteMode === 'snow' ? 0.52 : weather.ambientMoteMode === 'rain' ? 0.28 : 0.38;
+    mat.opacity = weather.ambientMoteMode === 'snow' ? 0.72 : 0.42;
+    this.windMotes.visible = this.activeBudget > 180 && this.moteMode !== 'none';
   }
 
   /**
@@ -250,16 +268,31 @@ export class DesertParticleSystem {
       const posAttr = this.windMotes.geometry.attributes.position as THREE.BufferAttribute;
       const half = this.moteBox * 0.5;
       for (let i = 0; i < this.moteCount; i++) {
-        let x = posAttr.getX(i) + dt * 4.8;
-        let y = posAttr.getY(i) + Math.sin(i + x * 0.15) * dt * 0.55;
-        let z = posAttr.getZ(i) + dt * 1.9;
+        let x = posAttr.getX(i);
+        let y = posAttr.getY(i);
+        let z = posAttr.getZ(i);
+        if (this.moteMode === 'snow') {
+          x += (Math.sin(i + y * 0.4) * 1.4 + 1.2) * dt;
+          y -= (3.8 + (i % 5) * 0.45) * dt;
+          z += 0.9 * dt;
+        } else if (this.moteMode === 'rain') {
+          x += 1.5 * dt;
+          y -= 24.0 * dt;
+          z += 0.8 * dt;
+        } else {
+          x += dt * 4.8;
+          y += Math.sin(i + x * 0.15) * dt * 0.55;
+          z += dt * 1.9;
+        }
 
         if (x - anchorPos.x > half) x -= this.moteBox;
         if (x - anchorPos.x < -half) x += this.moteBox;
         if (z - anchorPos.z > half) z -= this.moteBox;
         if (z - anchorPos.z < -half) z += this.moteBox;
-        if (y > anchorPos.y + 15 || y < anchorPos.y - 1) {
-          y = anchorPos.y + 0.8 + Math.random() * 12;
+        if (y > anchorPos.y + 16 || y < anchorPos.y - 1) {
+          y = this.moteMode === 'snow' || this.moteMode === 'rain'
+            ? anchorPos.y + 13 + Math.random() * 3
+            : anchorPos.y + 0.8 + Math.random() * 12;
         }
         posAttr.setXYZ(i, x, y, z);
       }
