@@ -729,7 +729,7 @@ export class DesertRacingEngine {
     this.accumulator += dt;
     let steps = 0;
     while (this.accumulator >= fixedStep && steps < 4) {
-      this.player.stepPhysics(input, fixedStep, allowDrive, sandDrag);
+      this.player.stepPhysics(input, fixedStep, allowDrive, sandDrag, surface.gripMultiplier);
       const pPos = this.player.getPosition();
       const racerPositions = [
         { id: 'player', x: pPos.x, z: pPos.z },
