@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
+import { applySubsurfaceScattering } from '../shaders';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -496,7 +497,12 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
 
     const canopyGeo = own(new THREE.IcosahedronGeometry(2.8, 1));
     canopyGeo.translate(0, 5.4, 0);
-    const canopyMat = own(new THREE.MeshStandardMaterial({ color: '#2d6a3e', roughness: 0.86 }));
+    const canopyMat = own(applySubsurfaceScattering(
+      new THREE.MeshStandardMaterial({ color: '#2d6a3e', roughness: 0.86 }),
+      '#a3e635',
+      0.52,
+      0.28
+    ));
 
     const tInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeMatrices.length);
     const cInst = new THREE.InstancedMesh(canopyGeo, canopyMat, treeMatrices.length);
