@@ -16,6 +16,9 @@ const PLAYER_LIVERY_TINTS: Record<VehicleId, string> = {
   'frost-rally': '#0284c7', // Alpine WRC Blue
   'glacier-truck': '#f97316', // Arctic Rescue Orange
   'polar-subie': '#2563eb', // Nordic Cobalt
+  'apex-v10': '#a855f7', // Neon Violet
+  'hemi-challenger': '#e11d48', // Muscle Crimson
+  'tokyo-drift': '#06b6d4', // Street Cyan
 };
 
 const ALL_AI_LIVERY_TINTS = ['#22c55e', '#3b82f6', '#a855f7', '#f97316', '#dc2626', '#f59e0b'];
