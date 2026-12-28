@@ -23,21 +23,22 @@ export const SNOW_TRACK_LIMITS: TrackLimitsConfig = {
 };
 
 const SNOW_CONTROL_POINTS: [number, number, number][] = [
-  [0, 0, 0],
-  [5, 1.5, -100],
-  [70, 5.5, -175],
-  [165, 9.5, -165],
-  [230, 11.0, -90],
-  [210, 7.5, 5],
-  [135, 4.0, 45],
-  [175, 5.0, 130],
-  [105, 6.5, 195],
-  [10, 4.0, 175],
-  [-65, 2.0, 115],
-  [-55, 0.8, 40],
+  [0, 0.0, 0],        // Alpine Village Start Straight
+  [0, 2.5, -105],     // Fast North Climb
+  [-70, 9.5, -190],   // NW Mountain Ascent
+  [-175, 17.0, -205], // High North Ridge
+  [-255, 22.0, -130], // Alpine Summit Crest (22m elevation)
+  [-235, 17.5, -25],  // Summit Sweep
+  [-145, 11.5, 20],   // Mid-Pass S-Bend
+  [-190, 7.0, 115],   // SW Switchback
+  [-120, 3.5, 195],   // South Glacier Hairpin
+  [-10, 2.0, 215],    // Frozen Valley Back-Straight
+  [85, 3.5, 185],     // SE Sweeper
+  [65, 2.0, 115],     // East Pine Chicane
+  [4, 0.2, 72],       // Final Straight Approach
 ];
 
-const ICE_PATCH_TS = [0.12, 0.27, 0.43, 0.59, 0.74, 0.89];
+const ICE_PATCH_TS = [0.11, 0.26, 0.42, 0.58, 0.72, 0.87];
 
 function buildSnowIceZones(): SurfaceZone[] {
   const curve = new THREE.CatmullRomCurve3(
@@ -431,10 +432,11 @@ export const SNOW_MAP_CONFIG: MapConfig = {
     controlPoints: SNOW_CONTROL_POINTS,
     roadWidth: 18,
     checkpointCount: 12,
-    boostPadTs: [0.05, 0.31, 0.54, 0.81],
-    terrainSize: 740,
-    terrainSegs: 112,
-    terrainCenter: [80, 10],
+    boostPadTs: [0.05, 0.32, 0.56, 0.78],
+    gateTheme: 'alpine',
+    terrainSize: 820,
+    terrainSegs: 128,
+    terrainCenter: [-75, 5],
     limits: SNOW_TRACK_LIMITS,
     aiRivals: [
       { id: 'ai-1', name: 'Frostbite', vehicleId: 'frost-rally', t: 0.995, lane: 3.4, speed: 44 },
@@ -442,40 +444,49 @@ export const SNOW_MAP_CONFIG: MapConfig = {
       { id: 'ai-3', name: 'Blizzard', vehicleId: 'polar-subie', t: 0.968, lane: -3.4, speed: 42 },
     ],
     sampleGroundHeight: (x, z, roadY, dist, roadWidth) => {
-      // Alpine mountain slopes & rolling snowdrifts
-      const ridge =
-        Math.sin(x * 0.014 + z * 0.01) * 7.5 +
-        Math.cos(x * 0.022 - z * 0.018) * 4.2 +
-        Math.sin(z * 0.008) * 5.0;
+      // Sculpted alpine mountain-pass terrain:
+      // 1) Low roadside snowbanks right past the shoulder
+      // 2) Sharp ridged alpine peaks & towering outer mountain amphitheater
       const halfRoad = roadWidth * 0.55;
       if (dist <= halfRoad) return roadY;
-      const blend = THREE.MathUtils.smoothstep(dist, halfRoad, halfRoad + 28);
-      const outerPeaks = Math.max(0, (dist - 115) * 0.16);
-      return THREE.MathUtils.lerp(roadY, roadY + ridge + outerPeaks, blend);
+
+      const bankT = THREE.MathUtils.smoothstep(dist, halfRoad, halfRoad + 14);
+      const snowBank = Math.sin(Math.min(1, (dist - halfRoad) / 22) * Math.PI) * 1.15;
+
+      const r1 = 1.0 - Math.abs(Math.sin(x * 0.011 + z * 0.009 + Math.cos(z * 0.007) * 1.3));
+      const r2 = 1.0 - Math.abs(Math.sin(x * 0.023 - z * 0.019 + 1.1));
+      const ridge = Math.pow(r1, 1.8) * 16.5 + Math.pow(r2, 1.6) * 6.5 - 3.2;
+
+      const outerPeaks =
+        Math.max(0, (dist - 88) * 0.24) * (0.75 + 0.55 * r1);
+      const blend = THREE.MathUtils.smoothstep(dist, halfRoad + 6, halfRoad + 38);
+      return THREE.MathUtils.lerp(roadY + snowBank * bankT, roadY + ridge + outerPeaks, blend);
     },
     surfaceZones: buildSnowIceZones(),
   },
   sky: {
-    hdriUrl: '/assets/hdri/snowy_hillside_1k.hdr',
-    backgroundIntensity: 0.92,
-    fogColor: '#c9dff0',
-    fogDensity: 0.00145,
-    envIntensity: { low: 0.52, medium: 0.62, high: 0.72 },
+    hdriUrl: '/assets/hdri/horn_koppe_snow_1k.hdr',
+    backgroundIntensity: 0.96,
+    fogColor: '#b7d4ec',
+    fogDensity: 0.00175,
+    envIntensity: { low: 0.54, medium: 0.64, high: 0.74 },
   },
   lighting: {
-    hemiSky: '#e0f2fe',
-    hemiGround: '#7d9ab5',
-    hemiIntensity: 0.58,
-    sunColor: '#fff4e0',
-    sunIntensity: 2.65,
-    exposure: 0.92,
+    hemiSky: '#cfe8ff',
+    hemiGround: '#5b7694',
+    hemiIntensity: 0.64,
+    sunColor: '#eef6ff',
+    sunIntensity: 2.9,
+    exposure: 0.90,
     enableLightShafts: false,
     colorGrade: {
       exposure: 1.0,
-      contrast: 1.03,
-      saturation: 1.05,
-      vignette: 0.16,
+      contrast: 1.05,
+      saturation: 1.08,
+      vignette: 0.19,
       heatStrength: { low: 0.0, medium: 0.0, high: 0.0 },
+      shadowTint: [0.86, 0.94, 1.09],
+      highlightTint: [0.98, 1.01, 1.05],
     },
   },
   ground: {
@@ -710,7 +721,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   }
 
   // 3. Alpine Red/White Reflective Snow-Pole Markers along outer shoulders
-  const poleCount = 48;
+  const poleCount = 56;
   const poleGeo = own(new THREE.CylinderGeometry(0.065, 0.075, 2.6, 8));
   const poleTex = createSnowPoleTextures();
   own(poleTex.map);
@@ -738,6 +749,178 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   }
   poleInst.instanceMatrix.needsUpdate = true;
   group.add(poleInst);
+
+  // 4. Unique Alpine Landmarks: Wooden Ski Chalets (Start Village, Summit Overlook, Glacier Valley)
+  const chaletTimberMat = own(new THREE.MeshStandardMaterial({ color: '#6b442a', roughness: 0.86, metalness: 0.04 }));
+  const chaletStoneMat = own(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.92, metalness: 0.04 }));
+  const chaletRoofMat = own(new THREE.MeshStandardMaterial({ color: '#e6f2fc', roughness: 0.84, metalness: 0.02 }));
+  const chaletWindowMat = own(new THREE.MeshStandardMaterial({
+    color: '#fef08a',
+    emissive: '#f59e0b',
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+  }));
+
+  const chaletBaseGeo = own(new THREE.BoxGeometry(11.0, 2.2, 8.2));
+  const chaletBodyGeo = own(new THREE.BoxGeometry(10.4, 4.2, 7.6));
+  const chaletRoofGeo = own(new THREE.ConeGeometry(8.4, 4.4, 4));
+  chaletRoofGeo.rotateY(Math.PI / 4);
+  const chaletChimneyGeo = own(new THREE.BoxGeometry(1.1, 3.2, 1.1));
+  const chaletWinGeo = own(new THREE.PlaneGeometry(1.5, 1.3));
+
+  const chaletPlacements: { t: number; side: number; offset: number }[] = [
+    { t: 0.02, side: 1, offset: 32 },   // Start Village Alpine Lodge
+    { t: 0.34, side: -1, offset: 30 },  // Summit Overlook Chalet
+    { t: 0.74, side: 1, offset: 32 },   // Glacier Valley Lodge
+  ];
+
+  for (const cp of chaletPlacements) {
+    const pt = curve.getPointAt(cp.t);
+    const tan = curve.getTangentAt(cp.t).normalize();
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const lim = getTrackLimitsAt(cp.t);
+    const pos = pt.clone().addScaledVector(right, cp.side * Math.max(cp.offset, lim.rockClearanceRadius + 12));
+    const check = getClosestSample(pos.x, pos.z);
+    if (check.dist < check.sample.limits.rockClearanceRadius + 8.5) continue;
+
+    const gy = sampleGroundHeight(pos.x, pos.z);
+    const chalet = new THREE.Group();
+    const yaw = Math.atan2(pt.x - pos.x, pt.z - pos.z);
+
+    const base = new THREE.Mesh(chaletBaseGeo, chaletStoneMat);
+    base.position.y = 0.8;
+    base.castShadow = true;
+    base.receiveShadow = true;
+
+    const body = new THREE.Mesh(chaletBodyGeo, chaletTimberMat);
+    body.position.y = 3.8;
+    body.castShadow = true;
+    body.receiveShadow = true;
+
+    const roof = new THREE.Mesh(chaletRoofGeo, chaletRoofMat);
+    roof.position.y = 7.9;
+    roof.scale.set(1.18, 1.0, 0.94);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+
+    const chimney = new THREE.Mesh(chaletChimneyGeo, chaletStoneMat);
+    chimney.position.set(2.6, 8.1, -1.4);
+    chimney.castShadow = true;
+
+    // Warm glowing front windows facing the race track
+    for (const wx of [-2.8, 0, 2.8]) {
+      const win = new THREE.Mesh(chaletWinGeo, chaletWindowMat);
+      win.position.set(wx, 4.0, 3.84);
+      chalet.add(win);
+    }
+
+    chalet.add(base, body, roof, chimney);
+    chalet.position.set(pos.x, gy - 0.3, pos.z);
+    chalet.rotation.y = yaw;
+    group.add(chalet);
+    ctx.addBoxCollider(pos.x, gy + 3.2, pos.z, 5.6, 3.8, 4.2, yaw, 'building');
+  }
+
+  // 5. Unique Alpine Landmark: Ski-Lift Pylons, Overhead Cables & Gondola Cabins climbing the Summit slope
+  const pylonSteelMat = own(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.72 }));
+  const cableMat = own(new THREE.LineBasicMaterial({ color: '#1e293b' }));
+  const gondolaMat = own(new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, metalness: 0.3 }));
+  const gondolaGlassMat = own(new THREE.MeshStandardMaterial({ color: '#bae6fd', roughness: 0.15, metalness: 0.2 }));
+
+  const pylonPostGeo = own(new THREE.CylinderGeometry(0.24, 0.38, 15.0, 6));
+  const pylonArmGeo = own(new THREE.BoxGeometry(6.8, 0.36, 0.42));
+  const gondolaBodyGeo = own(new THREE.BoxGeometry(1.8, 1.9, 2.2));
+  const gondolaWinGeo = own(new THREE.BoxGeometry(1.86, 0.72, 1.7));
+
+  const pylonCoords: [number, number][] = [
+    [-55, -75],
+    [-115, -110],
+    [-175, -135],
+    [-235, -165],
+    [-290, -195],
+  ];
+  const validPylonTopsL: THREE.Vector3[] = [];
+  const validPylonTopsR: THREE.Vector3[] = [];
+
+  for (const [px, pz] of pylonCoords) {
+    const check = getClosestSample(px, pz);
+    if (check.dist < check.sample.limits.rockClearanceRadius + 10) continue;
+    const py = sampleGroundHeight(px, pz);
+    const pylon = new THREE.Group();
+
+    const post = new THREE.Mesh(pylonPostGeo, pylonSteelMat);
+    post.position.y = 7.3;
+    post.castShadow = true;
+
+    const arm = new THREE.Mesh(pylonArmGeo, pylonSteelMat);
+    arm.position.y = 14.4;
+    arm.castShadow = true;
+
+    pylon.add(post, arm);
+    pylon.position.set(px, py - 0.3, pz);
+    pylon.rotation.y = 0.48;
+    group.add(pylon);
+    addCylinderCollider(px, py + 4.0, pz, 4.0, 0.7, 'barrier');
+
+    const armDir = new THREE.Vector3(Math.cos(0.48), 0, -Math.sin(0.48));
+    validPylonTopsL.push(new THREE.Vector3(px, py + 14.1, pz).addScaledVector(armDir, -3.0));
+    validPylonTopsR.push(new THREE.Vector3(px, py + 14.1, pz).addScaledVector(armDir, 3.0));
+  }
+
+  if (validPylonTopsL.length >= 2) {
+    const cableGeoL = own(new THREE.BufferGeometry().setFromPoints(validPylonTopsL));
+    const cableGeoR = own(new THREE.BufferGeometry().setFromPoints(validPylonTopsR));
+    group.add(new THREE.Line(cableGeoL, cableMat));
+    group.add(new THREE.Line(cableGeoR, cableMat));
+
+    // Suspended alpine-red gondola cabins between ski-lift towers
+    for (let i = 0; i < validPylonTopsL.length - 1; i++) {
+      const midL = validPylonTopsL[i].clone().lerp(validPylonTopsL[i + 1], 0.45);
+      midL.y -= 2.2;
+      const cab = new THREE.Group();
+      cab.add(new THREE.Mesh(gondolaBodyGeo, gondolaMat));
+      const win = new THREE.Mesh(gondolaWinGeo, gondolaGlassMat);
+      win.position.y = 0.25;
+      cab.add(win);
+      cab.position.copy(midL);
+      cab.rotation.y = 0.48;
+      group.add(cab);
+    }
+  }
+
+  // 6. Timber Corner Guardrails on sharp Summit & Hairpin bends (strictly outside off-track shoulder)
+  const railMatrices: THREE.Matrix4[] = [];
+  const railSamples = 96;
+  for (let i = 0; i < railSamples; i++) {
+    const t = i / railSamples;
+    const lim = getTrackLimitsAt(t);
+    if (lim.cornerFactor < 0.36) continue;
+    const pt = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t).normalize();
+    const tanNext = curve.getTangentAt((t + 0.015) % 1).normalize();
+    const crossY = tan.x * tanNext.z - tan.z * tanNext.x;
+    const outerSide = crossY >= 0 ? -1 : 1;
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const p = pt.clone().addScaledVector(right, outerSide * (lim.rockClearanceRadius + 1.1));
+    const check = getClosestSample(p.x, p.z);
+    if (check.dist < check.sample.limits.rockClearanceRadius + 0.5) continue;
+
+    const gy = sampleGroundHeight(p.x, p.z);
+    dummy.position.set(p.x, gy + 0.6, p.z);
+    dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    railMatrices.push(dummy.matrix.clone());
+  }
+  if (railMatrices.length > 0) {
+    const railGeo = own(new THREE.BoxGeometry(0.28, 0.95, 4.8));
+    const railInst = new THREE.InstancedMesh(railGeo, chaletTimberMat, railMatrices.length);
+    railInst.castShadow = true;
+    railInst.receiveShadow = true;
+    railMatrices.forEach((m, idx) => railInst.setMatrixAt(idx, m));
+    railInst.instanceMatrix.needsUpdate = true;
+    group.add(railInst);
+  }
 
   return {
     lightShafts: [],
