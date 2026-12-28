@@ -178,6 +178,7 @@ export interface CarMeshBundle {
   contactShadow: THREE.Mesh;
   wheels: WheelVisual[];
   brakeLights: THREE.MeshStandardMaterial;
+  headlightBeams: THREE.Group;
   nitroFlames: THREE.Group[];
   nitroFlameMats: THREE.ShaderMaterial[];
   nitroLight: THREE.PointLight;
@@ -260,7 +261,7 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
   contactShadow.renderOrder = 1;
   root.add(contactShadow);
 
-  // Subtle HDR brake-light & headlight emissive lenses aligned to the 4x4 front/rear
+  // Subtle HDR brake-light & headlight emissive lenses + additive volumetric night headlight cones
   const halfLen = targetLength * 0.48;
   const hlGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.14, 0.08));
   const hlL = new THREE.Mesh(hlGeo, headlightMat);
@@ -268,6 +269,28 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
   const hlR = hlL.clone();
   hlR.position.x = -0.68;
   bodyGroup.add(hlL, hlR);
+
+  const headlightBeams = new THREE.Group();
+  const beamGeo = trackGeo(new THREE.ConeGeometry(2.3, 14.5, 14, 1, true));
+  beamGeo.rotateX(-Math.PI / 2);
+  beamGeo.translate(0, 0, 7.25);
+  const beamMat = trackMat(new THREE.MeshBasicMaterial({
+    color: '#e0f2fe',
+    transparent: true,
+    opacity: 0.12,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  }));
+  for (const side of [-0.68, 0.68]) {
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.set(side, 0.56, halfLen + 0.06);
+    beam.rotation.x = 0.07; // Slight downward aim onto wet road
+    beam.renderOrder = 3;
+    headlightBeams.add(beam);
+  }
+  headlightBeams.visible = false;
+  bodyGroup.add(headlightBeams);
 
   const blGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.14, 0.08));
   const blL = new THREE.Mesh(blGeo, brakeLights);
@@ -584,6 +607,7 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
     contactShadow,
     wheels,
     brakeLights,
+    headlightBeams,
     nitroFlames,
     nitroFlameMats,
     nitroLight,
@@ -669,6 +693,9 @@ export class PlayerVehicle {
   private nitroTime = 0;
   private steerAxis = 0;
   private driftBlend = 0;
+  private prevForwardSpeedMs = 0;
+  private bodyPitch = 0;
+  private bodyRoll = 0;
   private wheelSpinAngles = [0, 0, 0, 0];
   private wheelOffsets: THREE.Vector3[];
 
@@ -861,6 +888,10 @@ export class PlayerVehicle {
 
     j.destroy(vehicleSettings);
     this.syncVisuals(0.016);
+  }
+
+  public setHeadlightsEnabled(enabled: boolean) {
+    this.meshBundle.headlightBeams.visible = enabled;
   }
 
   public resetTo(pos: THREE.Vector3, tangent: THREE.Vector3) {
@@ -1164,6 +1195,25 @@ export class PlayerVehicle {
     const joltGear = transmission.GetCurrentGear();
     this.gear = joltGear < 0 ? -1 : Math.max(1, joltGear);
 
+    // Dynamic weight-transfer suspension pitch (squat on throttle/nitro, dive on brake) & cornering roll
+    const accelMs2 = (this.forwardSpeedMs - this.prevForwardSpeedMs) / Math.max(0.004, dt);
+    this.prevForwardSpeedMs = this.forwardSpeedMs;
+    const targetPitch = THREE.MathUtils.clamp(
+      -accelMs2 * 0.0042 - this.nitroVisual * 0.032 + (input.brake > 0.1 ? 0.038 : 0),
+      -0.075,
+      0.075
+    );
+    const targetRoll = THREE.MathUtils.clamp(
+      -this.lateralSpeedMs * 0.0085 - this.currentSteer * Math.min(1, this.speedKmh / 140) * 0.045,
+      -0.095,
+      0.095
+    );
+    const bodyAlpha = 1 - Math.exp(-9.5 * dt);
+    this.bodyPitch = THREE.MathUtils.lerp(this.bodyPitch, targetPitch, bodyAlpha);
+    this.bodyRoll = THREE.MathUtils.lerp(this.bodyRoll, targetRoll, bodyAlpha);
+    this.meshBundle.bodyGroup.rotation.x = this.bodyPitch;
+    this.meshBundle.bodyGroup.rotation.z = this.bodyRoll;
+
     // Update brake lights, procedural flickering nitro flames & warm car/ground glow
     this.meshBundle.brakeLights.emissiveIntensity = input.brake > 0.1 || input.handbrake ? 2.8 : 0.55;
     this.nitroTime += dt;
@@ -1421,6 +1471,10 @@ export class AIRacer {
     this.position.copy(spawnPos);
     this.heading = yaw;
     this.syncVisuals(0.016, 0);
+  }
+
+  public setHeadlightsEnabled(enabled: boolean) {
+    this.meshBundle.headlightBeams.visible = enabled;
   }
 
   public getProgress(): number {
