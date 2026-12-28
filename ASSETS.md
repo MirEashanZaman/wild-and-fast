@@ -13,3 +13,4 @@ All external assets used in **WILD & FAST** are verified open-licensed (CC0 / MI
 | 5 — Scenery | Stylized Palm Trees (`Environment_PalmTree_1` & `_3`) GLB | `public/assets/props/palm_trees.glb` | [Quaternius](https://quaternius.com/) (via Costa Vista GLB bundle) | Quaternius | CC0 1.0 Universal (Public Domain) |
 | Phase 3 — Snow Map | Snowy Hillside 1K HDRI | `public/assets/hdri/snowy_hillside_1k.hdr` | [Poly Haven](https://polyhaven.com/a/snowy_hillside) | Sergej Majboroda | CC0 1.0 Universal (Public Domain) |
 | Phase 4 — City Map | Shanghai Bund Night 1K HDRI | `public/assets/hdri/shanghai_bund_1k.hdr` | [Poly Haven](https://polyhaven.com/a/shanghai_bund) | Greg Zaal | CC0 1.0 Universal (Public Domain) |
+| Phase 5 — Rural Map | Meadow 2 Daylight 1K HDRI | `public/assets/hdri/meadow_2_1k.hdr` | [Poly Haven](https://polyhaven.com/a/meadow_2) | Andreas Mischok | CC0 1.0 Universal (Public Domain) |
