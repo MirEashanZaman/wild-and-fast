@@ -9,7 +9,10 @@ export type VehicleId =
   | 'polar-subie'
   | 'apex-v10'
   | 'hemi-challenger'
-  | 'tokyo-drift';
+  | 'tokyo-drift'
+  | 'ranch-pickup'
+  | 'retro-hatch'
+  | 'turbo-hatch';
 
 export type GamePhase = 'menu' | 'countdown' | 'racing' | 'paused' | 'finished';
 
@@ -291,6 +294,87 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
       acceleration: 94,
       handling: 94,
       offroad: 68,
+    },
+  },
+  'ranch-pickup': {
+    id: 'ranch-pickup',
+    name: 'Timberline 4x4 Pickup',
+    subtitle: 'Heavy Farm Utility Pickup',
+    accentColor: '#4ade80',
+    bodyColor: '#15803d',
+    secondaryColor: '#292524',
+    mass: 1680,
+    engineForce: 6300,
+    brakeForce: 118,
+    maxSpeedKmh: 186,
+    maxSteerAngle: 0.45,
+    suspensionRestLength: 0.54,
+    suspensionStiffness: 38,
+    suspensionCompression: 4.9,
+    suspensionRelaxation: 5.3,
+    wheelRadius: 0.54,
+    wheelWidth: 0.42,
+    frictionSlip: 2.6,
+    boostForce: 6900,
+    stats: {
+      topSpeed: 78,
+      acceleration: 85,
+      handling: 77,
+      offroad: 97,
+    },
+  },
+  'retro-hatch': {
+    id: 'retro-hatch',
+    name: 'Civic 88 Rally Hatch',
+    subtitle: 'Featherweight Old Hatchback',
+    accentColor: '#eab308',
+    bodyColor: '#ca8a04',
+    secondaryColor: '#1c1917',
+    mass: 920,
+    engineForce: 4550,
+    brakeForce: 102,
+    maxSpeedKmh: 196,
+    maxSteerAngle: 0.53,
+    suspensionRestLength: 0.38,
+    suspensionStiffness: 35,
+    suspensionCompression: 4.3,
+    suspensionRelaxation: 4.7,
+    wheelRadius: 0.41,
+    wheelWidth: 0.31,
+    frictionSlip: 2.45,
+    boostForce: 5400,
+    stats: {
+      topSpeed: 84,
+      acceleration: 91,
+      handling: 96,
+      offroad: 84,
+    },
+  },
+  'turbo-hatch': {
+    id: 'turbo-hatch',
+    name: 'Golf MK2 Dirt GTI',
+    subtitle: 'Lightweight Vintage Hot Hatch',
+    accentColor: '#f87171',
+    bodyColor: '#b91c1c',
+    secondaryColor: '#18181b',
+    mass: 980,
+    engineForce: 4850,
+    brakeForce: 106,
+    maxSpeedKmh: 202,
+    maxSteerAngle: 0.52,
+    suspensionRestLength: 0.39,
+    suspensionStiffness: 36,
+    suspensionCompression: 4.4,
+    suspensionRelaxation: 4.8,
+    wheelRadius: 0.42,
+    wheelWidth: 0.32,
+    frictionSlip: 2.5,
+    boostForce: 5700,
+    stats: {
+      topSpeed: 87,
+      acceleration: 93,
+      handling: 94,
+      offroad: 88,
     },
   },
 };
