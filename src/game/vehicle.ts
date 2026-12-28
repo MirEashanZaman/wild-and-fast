@@ -185,6 +185,8 @@ export interface WheelVisual {
   pivot: THREE.Group;
   spinGroup: THREE.Group;
   suspension: SuspensionVisual;
+  /** Exact wheel-arch center in vehicle root space when extracted from GLB */
+  nativeOffset?: THREE.Vector3;
 }
 
 export interface CarMeshBundle {
@@ -573,58 +575,28 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
         }
       });
 
-      if (isOriginal4x4) {
-        // Extract clean upright wheel geometry BEFORE attaching glbScene to bodyGroup
-        const wheelNames = ['L_Front_Wheel', 'R_Front_Wheel', 'L_Back_Wheel', 'R_Back_Wheel'];
-        const templateWheel = glbScene.getObjectByName('L_Back_Wheel');
-        let cleanWheelTemplate: THREE.Group | null = null;
+      // Universal 4-wheel extraction for every GLB that has 4 separate wheel nodes
+      // (baja-titan / off_road_4x4, mirage-gt / rally_car, frost-rally / evo_rally, polar-subie / subaru_impreza).
+      // Each wheel is detached preserving its exact world transform, re-centered around its own
+      // geometric bounding-box center so it spins with zero wobble and steers around its kingpin axis.
+      const extracted = extractFourWheelsFromGLB(glbScene);
+      bodyGroup.add(glbScene);
 
-        if (templateWheel) {
-          templateWheel.updateMatrixWorld(true);
-          const cloned = templateWheel.clone(true);
-          cloned.position.set(0, 0, 0);
-          cloned.rotation.set(0, 0, 0);
-          cloned.scale.setScalar(scaleFactor * 0.01);
-
-          const wrapper = new THREE.Group();
-          wrapper.add(cloned);
-          wrapper.updateMatrixWorld(true);
-          const box = new THREE.Box3().setFromObject(wrapper);
-          const size = box.getSize(new THREE.Vector3());
-          const center = box.getCenter(new THREE.Vector3());
-          cloned.position.sub(center);
-
-          const currentRadius = Math.max(0.05, Math.max(size.y, size.z) * 0.5);
-          const radiusAdjust = (spec.wheelRadius * 1.04) / currentRadius;
-          wrapper.scale.setScalar(radiusAdjust);
-          cleanWheelTemplate = wrapper;
-        }
-
-        for (const name of wheelNames) {
-          const node = glbScene.getObjectByName(name);
-          if (node) node.parent?.remove(node);
-        }
-
-        bodyGroup.add(glbScene);
-
-        if (cleanWheelTemplate) {
-          for (let idx = 0; idx < 4; idx++) {
-            const wheelInstance = cleanWheelTemplate.clone(true);
-            if (idx === 1 || idx === 3) {
-              wheelInstance.rotation.y = Math.PI;
-            }
-            const targetSpin = wheels[idx].spinGroup;
-            const fb = targetSpin.getObjectByName('fallback-wheel');
-            if (fb) targetSpin.remove(fb);
-            targetSpin.add(wheelInstance);
-          }
+      if (extracted) {
+        for (let idx = 0; idx < 4; idx++) {
+          const { centeredGroup, center } = extracted[idx];
+          const wVis = wheels[idx];
+          const fb = wVis.spinGroup.getObjectByName('fallback-wheel');
+          if (fb) wVis.spinGroup.remove(fb);
+          wVis.spinGroup.add(centeredGroup);
+          wVis.nativeOffset = center.clone();
+          wVis.pivot.position.copy(center);
+          updateSuspensionVisual(wVis.suspension, center, spec.suspensionRestLength);
         }
       } else {
-        // For dedicated realistic car GLBs, use the model's native detailed wheels and hide fallback cylinders
-        bodyGroup.add(glbScene);
+        // Model has wheels merged into body mesh — keep native body intact & hide fallback cylinders
         for (let idx = 0; idx < 4; idx++) {
-          const targetSpin = wheels[idx].spinGroup;
-          const fb = targetSpin.getObjectByName('fallback-wheel');
+          const fb = wheels[idx].spinGroup.getObjectByName('fallback-wheel');
           if (fb) fb.visible = false;
         }
       }
@@ -671,6 +643,110 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
     exhaustOffsets,
     dispose,
   };
+}
+
+interface ExtractedWheel {
+  centeredGroup: THREE.Group;
+  center: THREE.Vector3;
+}
+
+const WHEEL_INCLUDE_RE = /(?:^|[._:\-\s])(wheel|tire|tyre|roue|rueda)/i;
+const WHEEL_EXCLUDE_RE =
+  /spare|caliper|disc|disk|brake|axle|shock|spring|damper|mch-|def-|frame|arch|seat|trim|steering|interior/i;
+
+/**
+ * Finds and detaches 4 separate corner wheel nodes (FL, FR, RL, RR) from any oriented & scaled
+ * car GLB scene, re-centering each wheel around its own geometric bounding-box center so it spins
+ * cleanly without wobble and front wheels steer around their own center.
+ * Returns null if the GLB has wheels merged into the body or fewer than 4 distinct corner wheels.
+ */
+function extractFourWheelsFromGLB(glbScene: THREE.Group): ExtractedWheel[] | null {
+  glbScene.updateMatrixWorld(true);
+
+  const candidates: THREE.Object3D[] = [];
+  const candidateSet = new Set<THREE.Object3D>();
+
+  const hasSelectedAncestor = (obj: THREE.Object3D): boolean => {
+    let p = obj.parent;
+    while (p) {
+      if (candidateSet.has(p)) return true;
+      p = p.parent;
+    }
+    return false;
+  };
+
+  glbScene.traverse((obj) => {
+    if (obj === glbScene || !obj.name) return;
+    if (hasSelectedAncestor(obj)) return;
+    if (!WHEEL_INCLUDE_RE.test(obj.name) || WHEEL_EXCLUDE_RE.test(obj.name)) return;
+
+    // Must contain at least one renderable mesh
+    let hasMesh = false;
+    obj.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) hasMesh = true;
+    });
+    if (!hasMesh) return;
+
+    candidates.push(obj);
+    candidateSet.add(obj);
+  });
+
+  if (candidates.length < 4) return null;
+
+  interface ScoredCandidate {
+    node: THREE.Object3D;
+    center: THREE.Vector3;
+    size: THREE.Vector3;
+    score: number;
+  }
+
+  // Slots: 0 = FL (+X,+Z), 1 = FR (-X,+Z), 2 = RL (+X,-Z), 3 = RR (-X,-Z)
+  const slots: (ScoredCandidate | null)[] = [null, null, null, null];
+
+  for (const node of candidates) {
+    const box = new THREE.Box3().setFromObject(node);
+    if (box.isEmpty()) continue;
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const minDim = Math.min(size.x, size.y, size.z);
+
+    // Reject full-car/merged-axle meshes, tiny bolts, centerline spares, and roof-mounted spares
+    if (maxDim < 0.28 || maxDim > 1.38 || minDim < 0.08) continue;
+    if (Math.abs(center.x) < 0.35 || Math.abs(center.z) < 0.45) continue;
+    if (center.y > 0.35) continue;
+
+    const slotIdx =
+      center.z >= 0 ? (center.x >= 0 ? 0 : 1) : (center.x >= 0 ? 2 : 3);
+    // Prefer outermost, well-proportioned wheel meshes
+    const score = Math.abs(center.x) + maxDim * 0.5;
+    if (!slots[slotIdx] || score > slots[slotIdx]!.score) {
+      slots[slotIdx] = { node, center, size, score };
+    }
+  }
+
+  if (!slots[0] || !slots[1] || !slots[2] || !slots[3]) {
+    return null;
+  }
+
+  const results: ExtractedWheel[] = [];
+  for (let i = 0; i < 4; i++) {
+    const { node, center } = slots[i]!;
+    node.updateMatrixWorld(true);
+    const worldMat = node.matrixWorld.clone();
+
+    node.parent?.remove(node);
+    worldMat.decompose(node.position, node.quaternion, node.scale);
+    node.position.sub(center);
+    node.updateMatrixWorld(true);
+
+    const centeredGroup = new THREE.Group();
+    centeredGroup.name = `extracted-wheel-${i}`;
+    centeredGroup.add(node);
+    results.push({ centeredGroup, center });
+  }
+
+  return results;
 }
 
 /** Updates visible coilover shock compression & A-arm angle between chassis anchor and wheel hub */
@@ -1317,11 +1393,14 @@ export class PlayerVehicle {
       const steer = wheel.GetSteerAngle();
       avgSusp += suspLen;
 
-      const wheelLocalPos = new THREE.Vector3(conn.x, conn.y - suspLen, conn.z);
+      const suspDelta = this.spec.suspensionRestLength - suspLen;
+      const wheelLocalPos = wVis.nativeOffset
+        ? new THREE.Vector3(wVis.nativeOffset.x, wVis.nativeOffset.y + suspDelta * 0.65, wVis.nativeOffset.z)
+        : new THREE.Vector3(conn.x, conn.y - suspLen, conn.z);
       wVis.pivot.position.copy(wheelLocalPos);
       wVis.pivot.rotation.y = steer;
 
-      // Spin wheels smoothly proportional to linear speed
+      // Spin wheels smoothly proportional to linear speed around each wheel's own center
       this.wheelSpinAngles[i] += (this.forwardSpeedMs / this.spec.wheelRadius) * dt;
       wVis.spinGroup.rotation.x = this.wheelSpinAngles[i];
 
@@ -1427,6 +1506,7 @@ export class AIRacer {
   private laneOffset: number;
   private baseMaxSpeed: number;
   private wheelSpin = 0;
+  private visualSteer = 0;
   private hasPassedHalfway = false;
   private stuckTimer = 0;
   private track: DesertTrack;
@@ -1741,12 +1821,17 @@ export class AIRacer {
     this.meshBundle.root.position.set(this.position.x, this.position.y, this.position.z);
     this.meshBundle.root.quaternion.set(rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW());
 
-    this.wheelSpin += (this.speedMs / 0.46) * dt;
+    this.wheelSpin += (this.speedMs / Math.max(0.25, this.spec.wheelRadius)) * dt;
     const angY = this.body.GetAngularVelocity().GetY();
-    const steer = steerHint ?? THREE.MathUtils.clamp(angY * 0.14, -0.35, 0.35);
+    const targetSteer = steerHint ?? THREE.MathUtils.clamp(angY * 0.22, -0.42, 0.42);
+    this.visualSteer = THREE.MathUtils.lerp(this.visualSteer, targetSteer, 1 - Math.exp(-10 * dt));
     for (let i = 0; i < 4; i++) {
-      this.meshBundle.wheels[i].spinGroup.rotation.x = this.wheelSpin;
-      if (i < 2) this.meshBundle.wheels[i].pivot.rotation.y = steer;
+      const wVis = this.meshBundle.wheels[i];
+      if (wVis.nativeOffset) {
+        wVis.pivot.position.copy(wVis.nativeOffset);
+      }
+      wVis.spinGroup.rotation.x = this.wheelSpin;
+      if (i < 2) wVis.pivot.rotation.y = this.visualSteer;
     }
   }
 
