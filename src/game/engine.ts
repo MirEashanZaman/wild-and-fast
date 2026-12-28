@@ -379,6 +379,7 @@ export class DesertRacingEngine {
     this.track = buildTrack(this.scene, this.world, mapCfg);
     this.track.setLightShaftsSunDirection(this.sunDirection);
     this.track.setLightShaftsVisible(this.quality !== 'low');
+    this.track.setPlanarReflectionsEnabled(this.quality !== 'low');
     this.spawnRacers(this.config);
 
     return this.track.minimapPoints;
@@ -554,6 +555,7 @@ export class DesertRacingEngine {
     this.bloomPass.setSize(Math.max(1, Math.floor(w * bloomScale)), Math.max(1, Math.floor(h * bloomScale)));
     this.particles?.setQuality(preset, dpr);
     this.track?.setLightShaftsVisible(preset !== 'low');
+    this.track?.setPlanarReflectionsEnabled(preset !== 'low');
   }
 
   public toggleMute() {
