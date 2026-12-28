@@ -154,6 +154,7 @@ export class DesertRacingEngine {
   private onShoulder = false;
   private offTrack = false;
   private offTrackTimer = 0;
+  private surfaceHazard: 'ice' | 'mud' | 'wet' | null = null;
   private stuckTimer = 0;
   private lastValidTrackPos = new THREE.Vector3();
   private lastValidTrackTan = new THREE.Vector3(0, 0, -1);
@@ -368,9 +369,10 @@ export class DesertRacingEngine {
         });
     }
 
-    // 3. Apply Weather & Surface Audio from MapConfig
+    // 3. Apply Weather, Tire Track Color & Surface Audio from MapConfig
     this.particles.applyMapWeather(mapCfg.weather);
     this.particles.setQuality(this.quality, this.renderer.getPixelRatio());
+    this.tireTracks.setTrackColor(mapCfg.ground.tireTrackColor);
     this.audio.applyMapSounds(mapCfg.sounds);
 
     // 4. Build Track & Scenery from MapConfig and Spawn Racers
@@ -589,6 +591,7 @@ export class DesertRacingEngine {
     const startTan = this.track.curve.getTangentAt(startT).normalize();
     const right = new THREE.Vector3().crossVectors(startTan, new THREE.Vector3(0, 1, 0)).normalize();
 
+    const isNightMap = this.activeMap.id === 'city';
     const playerPos = startPt.clone().addScaledVector(right, cfg.mode === 'race' ? -3.4 : 0);
     this.player = new PlayerVehicle(
       this.scene,
@@ -597,28 +600,29 @@ export class DesertRacingEngine {
       playerPos,
       startTan
     );
+    this.player.setHeadlightsEnabled(isNightMap);
 
     if (cfg.mode === 'race') {
       const aiColors = getDistinctAILiveryColors(cfg.vehicleId);
       const rivalSpecs = this.activeMap.track.aiRivals;
       rivalSpecs.forEach((r, idx) => {
         const liveryColor = aiColors[idx % aiColors.length];
-        this.aiRacers.push(
-          new AIRacer(
-            this.scene,
-            this.world,
-            this.track,
-            r.id,
-            r.name,
-            r.vehicleId,
-            liveryColor,
-            r.t,
-            r.lane,
-            r.speed,
-            cfg.totalLaps,
-            liveryColor
-          )
+        const ai = new AIRacer(
+          this.scene,
+          this.world,
+          this.track,
+          r.id,
+          r.name,
+          r.vehicleId,
+          liveryColor,
+          r.t,
+          r.lane,
+          r.speed,
+          cfg.totalLaps,
+          liveryColor
         );
+        ai.setHeadlightsEnabled(isNightMap);
+        this.aiRacers.push(ai);
       });
     }
   }
@@ -713,6 +717,7 @@ export class DesertRacingEngine {
     const prePos = this.player.getPosition();
     const preClosest = this.track.getClosestTrackT(prePos);
     const surface = this.track.getSurfaceAt(prePos.x, prePos.z);
+    this.surfaceHazard = surface.type === 'road' ? null : surface.type;
     const { roadHalfWidth, offTrackRadius } = preClosest.limits;
     const limitsCfg = this.track.limitsConfig;
     const offRoadDrag =
@@ -1162,6 +1167,7 @@ export class DesertRacingEngine {
       onShoulder: this.onShoulder,
       offTrack: this.offTrack,
       offTrackSeconds: Math.max(0, Math.ceil(this.offTrackTimer)),
+      surfaceHazard: this.surfaceHazard,
       cameraMode: this.cameraMode,
       quality: this.quality,
       motionBlurEnabled: this.motionBlurEnabled,
