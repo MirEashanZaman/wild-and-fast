@@ -1,6 +1,12 @@
 export type MapId = 'desert' | 'snow' | 'city' | 'rural';
 
-export type VehicleId = 'dune-viper' | 'baja-titan' | 'mirage-gt';
+export type VehicleId =
+  | 'dune-viper'
+  | 'baja-titan'
+  | 'mirage-gt'
+  | 'frost-rally'
+  | 'glacier-truck'
+  | 'polar-subie';
 
 export type GamePhase = 'menu' | 'countdown' | 'racing' | 'paused' | 'finished';
 
@@ -120,6 +126,87 @@ export const VEHICLE_SPECS: Record<VehicleId, VehicleSpec> = {
       acceleration: 94,
       handling: 85,
       offroad: 78,
+    },
+  },
+  'frost-rally': {
+    id: 'frost-rally',
+    name: 'Alpine Evo WRC',
+    subtitle: 'Studded AWD Snow Rally Car',
+    accentColor: '#38bdf8',
+    bodyColor: '#0284c7',
+    secondaryColor: '#f8fafc',
+    mass: 1220,
+    engineForce: 5100,
+    brakeForce: 108,
+    maxSpeedKmh: 204,
+    maxSteerAngle: 0.51,
+    suspensionRestLength: 0.42,
+    suspensionStiffness: 36,
+    suspensionCompression: 4.5,
+    suspensionRelaxation: 4.9,
+    wheelRadius: 0.45,
+    wheelWidth: 0.34,
+    frictionSlip: 2.55,
+    boostForce: 5800,
+    stats: {
+      topSpeed: 88,
+      acceleration: 93,
+      handling: 95,
+      offroad: 94,
+    },
+  },
+  'glacier-truck': {
+    id: 'glacier-truck',
+    name: 'Glacier 6x6 Hauler',
+    subtitle: 'Heavy Arctic Expedition Truck',
+    accentColor: '#f97316',
+    bodyColor: '#ea580c',
+    secondaryColor: '#e2e8f0',
+    mass: 1780,
+    engineForce: 6600,
+    brakeForce: 122,
+    maxSpeedKmh: 182,
+    maxSteerAngle: 0.43,
+    suspensionRestLength: 0.56,
+    suspensionStiffness: 39,
+    suspensionCompression: 5.0,
+    suspensionRelaxation: 5.4,
+    wheelRadius: 0.56,
+    wheelWidth: 0.44,
+    frictionSlip: 2.65,
+    boostForce: 7200,
+    stats: {
+      topSpeed: 76,
+      acceleration: 84,
+      handling: 74,
+      offroad: 99,
+    },
+  },
+  'polar-subie': {
+    id: 'polar-subie',
+    name: 'Nordic Turbo STi',
+    subtitle: 'Lightweight Ice Rally Coupe',
+    accentColor: '#22d3ee',
+    bodyColor: '#1d4ed8',
+    secondaryColor: '#e0f2fe',
+    mass: 1120,
+    engineForce: 5000,
+    brakeForce: 105,
+    maxSpeedKmh: 212,
+    maxSteerAngle: 0.50,
+    suspensionRestLength: 0.40,
+    suspensionStiffness: 38,
+    suspensionCompression: 4.5,
+    suspensionRelaxation: 4.9,
+    wheelRadius: 0.44,
+    wheelWidth: 0.34,
+    frictionSlip: 2.35,
+    boostForce: 6000,
+    stats: {
+      topSpeed: 94,
+      acceleration: 91,
+      handling: 92,
+      offroad: 86,
     },
   },
 };
