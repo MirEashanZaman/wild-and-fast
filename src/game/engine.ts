@@ -75,14 +75,18 @@ export function loadBestTimes(): BestTimeEntry[] {
 
 function saveBestTime(entry: BestTimeEntry): boolean {
   const existing = loadBestTimes();
+  const entryMap = entry.mapId ?? DEFAULT_MAP_ID;
   const prevBestForMode = existing.find(
-    (e) => e.mode === entry.mode && e.totalLaps === entry.totalLaps
+    (e) =>
+      (e.mapId ?? DEFAULT_MAP_ID) === entryMap &&
+      e.mode === entry.mode &&
+      e.totalLaps === entry.totalLaps
   );
   const isNewRecord = !prevBestForMode || entry.totalTimeMs < prevBestForMode.totalTimeMs;
 
-  existing.push(entry);
+  existing.push({ ...entry, mapId: entryMap });
   existing.sort((a, b) => a.totalTimeMs - b.totalTimeMs);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(existing.slice(0, 12)));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(existing.slice(0, 24)));
   return isNewRecord;
 }
 
@@ -382,6 +386,16 @@ export class DesertRacingEngine {
     if (this.config.vehicleId === vehicleId && this.player) return;
     this.config.vehicleId = vehicleId;
     this.spawnRacers(this.config);
+  }
+
+  /** Switches the active map in menu preview, freeing previous map resources and returning new minimap points */
+  public selectMap(mapId: MapId, vehicleId?: VehicleId): MinimapPoint[] {
+    if (vehicleId) {
+      this.config.vehicleId = vehicleId;
+    }
+    const pts = this.loadMap(mapId);
+    this.emitTelemetry();
+    return pts;
   }
 
   public startRace(config: RaceConfig) {
@@ -855,6 +869,7 @@ export class DesertRacingEngine {
               this.phase = 'finished';
               this.audio.playLapFanfare(true);
               this.newRecord = saveBestTime({
+                mapId: this.activeMap.id,
                 vehicleId: this.config.vehicleId,
                 mode: this.config.mode,
                 totalLaps: this.config.totalLaps,
