@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { JoltPhysicsWorld } from './physics';
 import {
+  createAlpineBoostPadTexture,
+  createAlpineCheckeredBannerTexture,
+  createAlpineCheckpointBannerTexture,
   createBoostPadTexture,
   createCheckeredBannerTexture,
   createCheckpointBannerTexture,
@@ -305,13 +308,15 @@ export function buildTrack(
     return id;
   };
 
+  const isAlpine = mapConfig.track.gateTheme === 'alpine';
+
   // 3. Start / Finish Gantry Arch + Pillar Colliders (wider than road + full shoulder)
   const startPos = curve.getPointAt(0);
   const startTan = curve.getTangentAt(0).normalize();
   const startLimits = getTrackLimitsAt(0);
   const startPostHalfW = 0.55;
   const startGateHalfW = startLimits.offTrackRadius + startPostHalfW + 0.95;
-  buildStartGantry(trackGroup, startPos, startTan, startGateHalfW, trackDisposable);
+  buildStartGantry(trackGroup, startPos, startTan, startGateHalfW, isAlpine, trackDisposable);
   {
     const right = new THREE.Vector3().crossVectors(startTan, up).normalize();
     const yaw = Math.atan2(startTan.x, startTan.z);
@@ -330,7 +335,7 @@ export function buildTrack(
     const cpLimits = getTrackLimitsAt(t);
     const postHalfW = 0.62;
     const gateHalfW = cpLimits.offTrackRadius + postHalfW + 0.95;
-    const { gateMesh, ringMat } = buildCheckpointGate(pt, tan, gateHalfW, i, trackDisposable);
+    const { gateMesh, ringMat } = buildCheckpointGate(pt, tan, gateHalfW, i, isAlpine, trackDisposable);
     trackGroup.add(gateMesh);
     if (i !== 0) {
       const right = new THREE.Vector3().crossVectors(tan, up).normalize();
@@ -350,14 +355,16 @@ export function buildTrack(
     });
   }
 
+  const activeRingHex = isAlpine ? '#38bdf8' : '#fbbf24';
+  const inactiveRingHex = isAlpine ? '#334155' : '#57534e';
   const setActiveCheckpoint = (idx: number) => {
     for (const cp of checkpoints) {
       if (cp.index === idx) {
-        cp.ringMat.color.set('#fbbf24').multiplyScalar(1.75);
+        cp.ringMat.color.set(activeRingHex).multiplyScalar(1.75);
         cp.ringMat.opacity = 0.95;
         cp.gateMesh.visible = true;
       } else {
-        cp.ringMat.color.set('#57534e');
+        cp.ringMat.color.set(inactiveRingHex);
         cp.ringMat.opacity = 0.25;
         cp.gateMesh.visible = cp.index !== 0;
       }
@@ -367,10 +374,10 @@ export function buildTrack(
 
   // 5. Emissive Boost Pads
   const boostPads: BoostPadData[] = [];
-  const boostTex = trackDisposable(createBoostPadTexture());
+  const boostTex = trackDisposable(isAlpine ? createAlpineBoostPadTexture() : createBoostPadTexture());
   const boostMat = trackDisposable(new THREE.MeshStandardMaterial({
     map: boostTex,
-    emissive: new THREE.Color('#ff8c1a'),
+    emissive: new THREE.Color(isAlpine ? '#38bdf8' : '#ff8c1a'),
     emissiveIntensity: 1.8,
     roughness: 0.3,
   }));
@@ -555,13 +562,18 @@ function buildStartGantry(
   pos: THREE.Vector3,
   tan: THREE.Vector3,
   halfW: number,
+  isAlpine: boolean,
   own: <T extends { dispose: () => void }>(r: T) => T
 ) {
   const group = new THREE.Group();
-  const pillarMat = own(new THREE.MeshStandardMaterial({ color: '#27272a', metalness: 0.6, roughness: 0.35 }));
+  const pillarMat = own(new THREE.MeshStandardMaterial({
+    color: isAlpine ? '#4a3525' : '#27272a',
+    metalness: isAlpine ? 0.12 : 0.6,
+    roughness: isAlpine ? 0.78 : 0.35,
+  }));
   const accentMat = own(new THREE.MeshStandardMaterial({
-    color: '#f59e0b',
-    emissive: '#ff9900',
+    color: isAlpine ? '#38bdf8' : '#f59e0b',
+    emissive: isAlpine ? '#0ea5e9' : '#ff9900',
     emissiveIntensity: 2.2,
     roughness: 0.25,
   }));
@@ -574,7 +586,7 @@ function buildStartGantry(
   rightPillar.position.set(halfW, 4.75, 0);
   rightPillar.castShadow = true;
 
-  const bannerTex = own(createCheckeredBannerTexture());
+  const bannerTex = own(isAlpine ? createAlpineCheckeredBannerTexture() : createCheckeredBannerTexture());
   const bannerGeo = own(new THREE.BoxGeometry(halfW * 2 + 1.4, 2.2, 0.6));
   const bannerMat = own(new THREE.MeshStandardMaterial({
     map: bannerTex,
@@ -588,6 +600,15 @@ function buildStartGantry(
   const topBar = new THREE.Mesh(topBarGeo, accentMat);
   topBar.position.set(0, 9.8, 0);
 
+  if (isAlpine) {
+    // Snow-capped timber gable trim on the alpine start gantry
+    const snowCapMat = own(new THREE.MeshStandardMaterial({ color: '#e2f1fc', roughness: 0.88 }));
+    const snowCapGeo = own(new THREE.BoxGeometry(halfW * 2 + 2.0, 0.28, 0.95));
+    const snowCap = new THREE.Mesh(snowCapGeo, snowCapMat);
+    snowCap.position.set(0, 10.05, 0);
+    group.add(snowCap);
+  }
+
   group.add(leftPillar, rightPillar, banner, topBar);
   group.position.copy(pos);
   group.lookAt(pos.clone().add(tan));
@@ -599,22 +620,23 @@ function buildCheckpointGate(
   tan: THREE.Vector3,
   halfW: number,
   index: number,
+  isAlpine: boolean,
   own: <T extends { dispose: () => void }>(r: T) => T
 ) {
   const gateMesh = new THREE.Group();
 
   const trussMat = own(new THREE.MeshStandardMaterial({
-    color: '#d4d4d8',
-    roughness: 0.35,
-    metalness: 0.72,
+    color: isAlpine ? '#5c4033' : '#d4d4d8',
+    roughness: isAlpine ? 0.82 : 0.35,
+    metalness: isAlpine ? 0.1 : 0.72,
   }));
   const baseMat = own(new THREE.MeshStandardMaterial({
-    color: '#b91c1c',
+    color: isAlpine ? '#1e3a5f' : '#b91c1c',
     roughness: 0.55,
     metalness: 0.2,
   }));
   const ringMat = own(new THREE.MeshBasicMaterial({
-    color: '#f59e0b',
+    color: isAlpine ? '#38bdf8' : '#f59e0b',
     transparent: true,
     opacity: 0.85,
     side: THREE.DoubleSide,
@@ -649,7 +671,9 @@ function buildCheckpointGate(
       }
     }
 
-    const bannerTex = own(createCheckpointBannerTexture(index));
+    const bannerTex = own(
+      isAlpine ? createAlpineCheckpointBannerTexture(index) : createCheckpointBannerTexture(index)
+    );
     const bannerMat = own(new THREE.MeshStandardMaterial({
       map: bannerTex,
       roughness: 0.42,
