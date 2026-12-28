@@ -1,6 +1,7 @@
 import { DESERT_MAP_CONFIG } from './desert';
 import { SNOW_MAP_CONFIG } from './snow';
 import { CITY_MAP_CONFIG } from './city';
+import { RURAL_MAP_CONFIG } from './rural';
 import type { MapConfig, MapId } from './types';
 import type { VehicleId } from '../types';
 
@@ -8,6 +9,7 @@ export * from './types';
 export { DESERT_MAP_CONFIG, DESERT_TRACK_LIMITS } from './desert';
 export { SNOW_MAP_CONFIG, SNOW_TRACK_LIMITS } from './snow';
 export { CITY_MAP_CONFIG, CITY_TRACK_LIMITS } from './city';
+export { RURAL_MAP_CONFIG, RURAL_TRACK_LIMITS } from './rural';
 
 export const DEFAULT_MAP_ID: MapId = 'desert';
 
@@ -21,10 +23,11 @@ export interface MapCatalogEntry {
   available: boolean;
 }
 
-export const MAP_CONFIGS: Partial<Record<MapId, MapConfig>> = {
+export const MAP_CONFIGS: Record<MapId, MapConfig> = {
   desert: DESERT_MAP_CONFIG,
   snow: SNOW_MAP_CONFIG,
   city: CITY_MAP_CONFIG,
+  rural: RURAL_MAP_CONFIG,
 };
 
 export const MAP_CATALOG: MapCatalogEntry[] = [
