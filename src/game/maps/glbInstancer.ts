@@ -78,12 +78,74 @@ export function mountInstancedGLBProp(
 
       const limit = options.maxSubMeshes ?? 4000;
       let count = 0;
+      const tmpV = new THREE.Vector3();
+
+      const toFloat32Attr = (
+        attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+        itemSize: 2 | 3
+      ): THREE.BufferAttribute => {
+        const out = new Float32Array(attr.count * itemSize);
+        if (itemSize === 3) {
+          for (let i = 0; i < attr.count; i++) {
+            tmpV.fromBufferAttribute(attr, i);
+            out[i * 3] = tmpV.x;
+            out[i * 3 + 1] = tmpV.y;
+            out[i * 3 + 2] = tmpV.z;
+          }
+        } else {
+          for (let i = 0; i < attr.count; i++) {
+            out[i * 2] = attr.getX(i);
+            out[i * 2 + 1] = attr.getY(i);
+          }
+        }
+        return new THREE.BufferAttribute(out, itemSize);
+      };
+
       for (const m of meshes) {
         if (count++ >= limit) break;
         const mat = Array.isArray(m.material) ? m.material[0] : m.material;
         if (!mat || !m.geometry) continue;
 
-        const baked = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        // Bake SkinnedMesh branch bones (e.g. pine_tree.glb) BEFORE toNonIndexed() so vertex indices match sm.geometry!
+        let workingGeo: THREE.BufferGeometry;
+        if ((m as THREE.SkinnedMesh).isSkinnedMesh && m.geometry.attributes.skinIndex && m.geometry.attributes.skinWeight) {
+          const sm = m as THREE.SkinnedMesh;
+          sm.skeleton.update();
+          const cloned = m.geometry.clone();
+          const origPos = cloned.attributes.position;
+          const outPos = new Float32Array(origPos.count * 3);
+          for (let i = 0; i < origPos.count; i++) {
+            tmpV.fromBufferAttribute(origPos, i);
+            sm.applyBoneTransform(i, tmpV);
+            outPos[i * 3] = tmpV.x;
+            outPos[i * 3 + 1] = tmpV.y;
+            outPos[i * 3 + 2] = tmpV.z;
+          }
+          cloned.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+          cloned.deleteAttribute('skinIndex');
+          cloned.deleteAttribute('skinWeight');
+          workingGeo = cloned.index ? cloned.toNonIndexed() : cloned;
+          if (workingGeo !== cloned) cloned.dispose();
+        } else {
+          workingGeo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        }
+
+        const baked = workingGeo;
+
+        // De-quantize KHR_mesh_quantization Int16 normalized buffers to Float32 BEFORE applyMatrix4!
+        const posAttr = baked.attributes.position;
+        if (posAttr && (posAttr.normalized || !(posAttr.array instanceof Float32Array))) {
+          baked.setAttribute('position', toFloat32Attr(posAttr, 3));
+        }
+        const norAttr = baked.attributes.normal;
+        if (norAttr && (norAttr.normalized || !(norAttr.array instanceof Float32Array))) {
+          baked.setAttribute('normal', toFloat32Attr(norAttr, 3));
+        }
+        const uvAttr = baked.attributes.uv;
+        if (uvAttr && (uvAttr.normalized || !(uvAttr.array instanceof Float32Array))) {
+          baked.setAttribute('uv', toFloat32Attr(uvAttr, 2));
+        }
+
         const combinedWorld = new THREE.Matrix4().multiplyMatrices(normMatrix, m.matrixWorld);
         baked.applyMatrix4(combinedWorld);
 
