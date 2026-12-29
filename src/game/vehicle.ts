@@ -72,12 +72,29 @@ function bakeSkinnedMeshesToStatic(root: THREE.Group): void {
     const bakedGeo = srcGeo.clone();
     const posAttr = bakedGeo.attributes.position;
     if (posAttr && bakedGeo.attributes.skinIndex && bakedGeo.attributes.skinWeight) {
+      // Always write into a fresh Float32Array so KHR_mesh_quantization Int16 normalized buffers never overflow [-1, 1]
+      const outPos = new Float32Array(posAttr.count * 3);
       for (let i = 0; i < posAttr.count; i++) {
         v.fromBufferAttribute(posAttr, i);
         sm.applyBoneTransform(i, v);
-        posAttr.setXYZ(i, v.x, v.y, v.z);
+        outPos[i * 3] = v.x;
+        outPos[i * 3 + 1] = v.y;
+        outPos[i * 3 + 2] = v.z;
       }
-      posAttr.needsUpdate = true;
+      bakedGeo.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+
+      const norAttr = bakedGeo.attributes.normal;
+      if (norAttr && (norAttr.normalized || !(norAttr.array instanceof Float32Array))) {
+        const outNor = new Float32Array(norAttr.count * 3);
+        for (let i = 0; i < norAttr.count; i++) {
+          v.fromBufferAttribute(norAttr, i).normalize();
+          outNor[i * 3] = v.x;
+          outNor[i * 3 + 1] = v.y;
+          outNor[i * 3 + 2] = v.z;
+        }
+        bakedGeo.setAttribute('normal', new THREE.BufferAttribute(outNor, 3));
+      }
+
       bakedGeo.deleteAttribute('skinIndex');
       bakedGeo.deleteAttribute('skinWeight');
       bakedGeo.computeBoundingBox();
