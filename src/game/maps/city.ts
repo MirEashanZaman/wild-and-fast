@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
@@ -621,8 +622,42 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     group.add(barInst);
   }
 
+  // 4. Planar Reflection: Neon Harbor Mirror Basin in the central plaza (auto-disabled on Low for 60 FPS)
+  const basinX = 95;
+  const basinZ = -55;
+  const basinY = sampleGroundHeight(basinX, basinZ) + 0.18;
+  const basinGeo = own(new THREE.CircleGeometry(24, 32));
+  const basinReflector = new Reflector(basinGeo, {
+    clipBias: 0.003,
+    textureWidth: 256,
+    textureHeight: 256,
+    color: 0x3b5998,
+  });
+  basinReflector.rotation.x = -Math.PI / 2;
+  basinReflector.position.set(basinX, basinY, basinZ);
+  group.add(basinReflector);
+  localDisposables.push({ dispose: () => basinReflector.dispose() });
+
+  const basinFallbackMat = own(new THREE.MeshPhysicalMaterial({
+    color: '#1e3a5f',
+    roughness: 0.06,
+    metalness: 0.35,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.88,
+  }));
+  const basinFallback = new THREE.Mesh(basinGeo, basinFallbackMat);
+  basinFallback.rotation.x = -Math.PI / 2;
+  basinFallback.position.set(basinX, basinY, basinZ);
+  basinFallback.visible = false;
+  group.add(basinFallback);
+
   return {
     lightShafts: [],
+    setPlanarReflectionsEnabled: (enabled: boolean) => {
+      basinReflector.visible = enabled;
+      basinFallback.visible = !enabled;
+    },
     dispose: () => {
       disposed = true;
       for (const r of localDisposables) {
