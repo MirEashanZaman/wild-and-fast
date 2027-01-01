@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { loadKTX2Texture } from '../ktx2';
 import { createVolumetricShaftMaterial, createWaterCausticsMaterial } from '../shaders';
-import { mountInstancedGLBProp } from './glbInstancer';
+import { mountInstancedGLBProp, mountWaterShoreline } from './glbInstancer';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -188,11 +188,18 @@ export const CITY_MAP_CONFIG: MapConfig = {
       { id: 'ai-2', name: 'Hellcat', vehicleId: 'hemi-challenger', t: 0.977, lane: 3.4, speed: 44 },
       { id: 'ai-3', name: 'Kuro', vehicleId: 'tokyo-drift', t: 0.968, lane: -3.4, speed: 45 },
     ],
-    sampleGroundHeight: (_x, _z, roadY, dist, roadWidth) => {
+    sampleGroundHeight: (x, z, roadY, dist, roadWidth) => {
       const halfRoad = roadWidth * 0.55;
       if (dist <= halfRoad) return roadY;
       const blend = THREE.MathUtils.smoothstep(dist, halfRoad, halfRoad + 22);
-      return THREE.MathUtils.lerp(roadY, 0, blend);
+      let h = THREE.MathUtils.lerp(roadY, 0, blend);
+      // Carve a recessed harbor mirror basin around (95, -55)
+      const bd = Math.hypot(x - 95, z - -55);
+      if (bd < 29) {
+        const bowl = 1.0 - THREE.MathUtils.smoothstep(bd, 17, 29);
+        h -= bowl * 1.85;
+      }
+      return h;
     },
     surfaceZones: buildCityWetZones(),
   },
@@ -692,10 +699,10 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     );
   }
 
-  // 4. Planar Reflection: Neon Harbor Mirror Basin in the central plaza (auto-disabled on Low for 60 FPS)
+  // 4. Planar Reflection: Recessed Neon Harbor Basin + Wooden Pier, Boat & Breakwater Boulders
   const basinX = 95;
   const basinZ = -55;
-  const basinY = sampleGroundHeight(basinX, basinZ) + 0.18;
+  const basinY = sampleGroundHeight(basinX + 27, basinZ) - 0.52;
   const basinGeo = own(new THREE.CircleGeometry(24, 32));
   const basinReflector = new Reflector(basinGeo, {
     clipBias: 0.003,
@@ -730,6 +737,25 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   basinCaustics.position.set(basinX, basinY + 0.06, basinZ);
   basinCaustics.renderOrder = 2;
   group.add(basinCaustics);
+
+  mountWaterShoreline(
+    group,
+    {
+      x: basinX,
+      z: basinZ,
+      waterY: basinY,
+      radius: 23.5,
+      boulderCount: 14,
+      fernCount: 0,
+      includePier: true,
+      includeBoat: true,
+      seed: 2078,
+      sampleGroundHeight,
+      addCylinderCollider: ctx.addCylinderCollider,
+    },
+    () => disposed,
+    own
+  );
 
   // 5. Volumetric Neon-Blue / Moonlight Shafts (5 additive skybeams, auto-disabled on Low)
   const lightShafts: THREE.Mesh[] = [];
