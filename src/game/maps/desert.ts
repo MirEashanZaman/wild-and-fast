@@ -393,6 +393,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       cactusMatrices.push(dummy.matrix.clone());
+      addCylinderCollider(rx, ry + 2.2 * s, rz, 2.2 * s, 0.42 * s, 'tree');
     } else if (roll < 0.72) {
       if (dist < minTrackCorridor + 1.4) continue;
       const ry = sampleGroundHeight(rx, rz);
@@ -421,7 +422,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.updateMatrix();
       boulderMatrices.push(dummy.matrix.clone());
 
-      if (s >= 1.5) {
+      if (s >= 1.15) {
         addCylinderCollider(rx, ry + sy * 0.55, rz, sy * 0.78, visualRadius * 0.94, 'rock');
       }
     }
@@ -431,6 +432,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
     const trunkGeo = own(new THREE.CapsuleGeometry(0.32, 3.8, 4, 7));
     trunkGeo.translate(0, 2.2, 0);
     const trunkInst = new THREE.InstancedMesh(trunkGeo, cactusMat, cactusMatrices.length);
+    trunkInst.frustumCulled = false;
     trunkInst.castShadow = true;
     trunkInst.receiveShadow = true;
 
@@ -438,6 +440,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
     armGeo.rotateZ(0.25);
     armGeo.translate(-0.68, 2.45, 0);
     const armInst = new THREE.InstancedMesh(armGeo, cactusMat, cactusMatrices.length);
+    armInst.frustumCulled = false;
     armInst.castShadow = true;
 
     cactusMatrices.forEach((m, idx) => {
@@ -459,6 +462,7 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
   ) => {
     if (mats.length === 0) return;
     const inst = new THREE.InstancedMesh(geo, mat, mats.length);
+    inst.frustumCulled = false;
     inst.castShadow = castShadow;
     inst.receiveShadow = true;
     mats.forEach((m, idx) => inst.setMatrixAt(idx, m));
@@ -699,6 +703,7 @@ function buildDesertOasis(
         mat.side = THREE.DoubleSide;
 
         const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+        inst.frustumCulled = false;
         inst.castShadow = true;
         inst.receiveShadow = true;
         matrices.forEach((m, idx) => inst.setMatrixAt(idx, m));
@@ -791,6 +796,7 @@ function buildRoadsideDetails(
   const count = 32;
   const poleGeo = own(new THREE.CylinderGeometry(0.035, 0.065, 4.3, 6));
   const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, count);
+  poleInst.frustumCulled = false;
   const orangeMats: THREE.Matrix4[] = [];
   const crimsonMats: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
@@ -820,10 +826,12 @@ function buildRoadsideDetails(
   parent.add(poleInst);
 
   const oInst = new THREE.InstancedMesh(flagGeo, flagOrange, orangeMats.length);
+  oInst.frustumCulled = false;
   orangeMats.forEach((m, idx) => oInst.setMatrixAt(idx, m));
   oInst.instanceMatrix.needsUpdate = true;
 
   const cInst = new THREE.InstancedMesh(flagGeo, flagCrimson, crimsonMats.length);
+  cInst.frustumCulled = false;
   crimsonMats.forEach((m, idx) => cInst.setMatrixAt(idx, m));
   cInst.instanceMatrix.needsUpdate = true;
   parent.add(oInst, cInst);
@@ -921,12 +929,14 @@ function buildCornerChevrons(
   if (panelMats.length > 0) {
     const pGeo = own(new THREE.BoxGeometry(2.8, 1.25, 0.14));
     const pInst = new THREE.InstancedMesh(pGeo, boardMat, panelMats.length);
+    pInst.frustumCulled = false;
     pInst.castShadow = true;
     panelMats.forEach((m, idx) => pInst.setMatrixAt(idx, m));
     pInst.instanceMatrix.needsUpdate = true;
 
     const postGeo = own(new THREE.CylinderGeometry(0.06, 0.06, 1.4, 6));
     const postInst = new THREE.InstancedMesh(postGeo, postMat, postMats.length);
+    postInst.frustumCulled = false;
     postMats.forEach((m, idx) => postInst.setMatrixAt(idx, m));
     postInst.instanceMatrix.needsUpdate = true;
     parent.add(pInst, postInst);
@@ -936,6 +946,7 @@ function buildCornerChevrons(
     const barGeo = own(new THREE.BoxGeometry(1.35, 1.05, 4.6));
     displaceRockGeometry(barGeo, 0.08, 777);
     const barInst = new THREE.InstancedMesh(barGeo, rockMat, barrierMats.length);
+    barInst.frustumCulled = false;
     barInst.castShadow = true;
     barInst.receiveShadow = true;
     barrierMats.forEach((m, idx) => barInst.setMatrixAt(idx, m));
