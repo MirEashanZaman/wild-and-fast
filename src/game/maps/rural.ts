@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
+import { createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -643,11 +644,23 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
   pondFallback.visible = false;
   group.add(pondFallback);
 
+  // Animated sunlit countryside pond water caustics overlay
+  const pondCausticsMat = own(createWaterCausticsMaterial());
+  pondCausticsMat.uniforms.uColor.value.set('#6ee7b7');
+  const pondCaustics = new THREE.Mesh(pondGeo, pondCausticsMat);
+  pondCaustics.rotation.x = -Math.PI / 2;
+  pondCaustics.position.set(pondX, pondY + 0.06, pondZ);
+  pondCaustics.renderOrder = 2;
+  group.add(pondCaustics);
+
   return {
     lightShafts: [],
     setPlanarReflectionsEnabled: (enabled: boolean) => {
       pondReflector.visible = enabled;
       pondFallback.visible = !enabled;
+    },
+    updateShaders: (timeSec: number) => {
+      pondCausticsMat.uniforms.uTime.value = timeSec;
     },
     dispose: () => {
       disposed = true;
