@@ -206,8 +206,9 @@ export function applyFresnelEffect(
 }
 
 /**
- * Cheap Fake Volumetric Light Shafts:
- * Additive atmospheric sunbeams streaming through canyon arches & across dunes.
+ * Photorealistic Atmospheric Volumetric Light Shafts:
+ * Soft FBM mist-broken rays with steep Fresnel edge feathering and close-camera fade
+ * so shafts read as delicate aerial haze rather than hard geometric cones.
  */
 export function createVolumetricShaftMaterial(
   colorHex = '#ffcf87',
@@ -242,15 +243,40 @@ export function createVolumetricShaftMaterial(
       varying vec2 vUv;
       varying vec3 vNormalW;
       varying vec3 vWorldPos;
+
+      float vHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float vNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(vHash(i), vHash(i + vec2(1.0, 0.0)), u.x),
+          mix(vHash(i + vec2(0.0, 1.0)), vHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
       void main() {
-        // Soft vertical fade at top & bottom of beam
-        float vFade = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.65, 1.0, vUv.y));
-        // Soft cylindrical silhouette fade using Fresnel-like normal dot view
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float edgeSoft = pow(abs(dot(normalize(vNormalW), V)), 1.6);
-        // Subtle drifting desert dust shimmer inside the sunbeam
-        float shimmer = 0.78 + 0.22 * sin(vUv.x * 18.0 + uTime * 0.65 + vWorldPos.x * 0.05);
-        float alpha = vFade * edgeSoft * shimmer * uIntensity;
+        vec3 toCam = cameraPosition - vWorldPos;
+        float camDist = length(toCam);
+        vec3 V = toCam / max(camDist, 0.001);
+
+        // Fade out gently when camera approaches so you never see a hard cylinder up close
+        float distFade = smoothstep(14.0, 52.0, camDist);
+        // Ultra-soft top & bottom atmospheric taper
+        float vFade = smoothstep(0.0, 0.42, vUv.y) * (1.0 - smoothstep(0.48, 1.0, vUv.y));
+        // Steep silhouette dissolve (eliminates visible cylinder edges)
+        float edgeSoft = pow(abs(dot(normalize(vNormalW), V)), 3.2);
+
+        // Organic drifting aerial mist instead of repeating vertical stripes
+        vec2 mistUv = vec2(vWorldPos.x * 0.025 + vWorldPos.z * 0.02, vUv.y * 2.2 - uTime * 0.04);
+        float mist = 0.55 * vNoise(mistUv * 2.5) + 0.45 * vNoise(mistUv * 5.5 + vec2(uTime * 0.03, -uTime * 0.02));
+        float hazeBreakup = smoothstep(0.22, 0.88, mist);
+
+        float alpha = vFade * edgeSoft * distFade * hazeBreakup * (uIntensity * 0.36);
+        if (alpha <= 0.002) discard;
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
@@ -258,56 +284,98 @@ export function createVolumetricShaftMaterial(
 }
 
 /**
- * Animated Water Caustics ShaderMaterial:
- * Simulates refracted sunlight caustic networks dancing across shallow oasis water
- * with soft shoreline fade and additive shimmer (1 draw call, zero FPS overhead).
+ * Photorealistic Natural Water Surface Overlay (Ripples + Fresnel Specular + Subtle Caustics):
+ * Replaces cartoonish bright neon sine-grids with physically-based micro-wave ripples,
+ * view-dependent Fresnel sky sheen, delicate sun specular sparkles, and soft organic shorelines.
  */
 export function createWaterCausticsMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     uniforms: {
       uTime: { value: 0 },
-      uColor: { value: new THREE.Color('#80f4ff') },
+      uColor: { value: new THREE.Color('#6db8c4') },
+      uSunDir: { value: DESERT_SUN_DIR },
     },
     vertexShader: `
       varying vec2 vUv;
+      varying vec3 vWorldPos;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       uniform float uTime;
       uniform vec3 uColor;
+      uniform vec3 uSunDir;
       varying vec2 vUv;
+      varying vec3 vWorldPos;
 
-      float causticPattern(vec2 uv, float t) {
-        vec2 p = uv * 9.5;
-        float c1 = sin(p.x * 1.4 + t * 1.6 + sin(p.y * 1.7 - t * 1.2));
-        float c2 = cos(p.y * 1.6 - t * 1.4 + cos(p.x * 1.3 + t * 1.1));
-        float c3 = sin((p.x + p.y) * 1.1 + t * 1.3);
-        float web = abs(c1 + c2 + c3 * 0.6);
-        return pow(clamp(1.0 - web * 0.55, 0.0, 1.0), 3.4);
+      float wHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float wNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(wHash(i), wHash(i + vec2(1.0, 0.0)), u.x),
+          mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float waterHeight(vec2 p, float t) {
+        float h = 0.0;
+        h += wNoise(p * 0.42 + vec2(t * 0.35, -t * 0.24)) * 0.55;
+        h += wNoise(p * 0.95 + vec2(-t * 0.48, t * 0.32)) * 0.30;
+        h += wNoise(p * 2.10 + vec2(t * 0.62, t * 0.54)) * 0.15;
+        return h;
       }
 
       void main() {
         vec2 centered = vUv - 0.5;
-        float r = length(centered) * 2.0;
-        // Soft shoreline falloff so caustics blend naturally into wet sand rim
-        float edgeFade = 1.0 - smoothstep(0.68, 0.98, r);
-        if (edgeFade <= 0.005) discard;
+        // Organic perturbed shoreline so water blends naturally instead of a hard circle
+        float shoreNoise = (wNoise(vWorldPos.xz * 0.16) - 0.5) * 0.14;
+        float r = length(centered) * 2.0 + shoreNoise;
+        float edgeFade = 1.0 - smoothstep(0.58, 0.96, r);
+        if (edgeFade <= 0.004) discard;
 
-        float layerA = causticPattern(vUv, uTime * 0.95);
-        float layerB = causticPattern(vUv * 1.28 + vec2(0.17, -0.23), -uTime * 0.72);
-        float caustics = clamp(layerA * 0.65 + layerB * 0.55, 0.0, 1.0);
-        // Subtle gentle surface ripple shimmer
-        float shimmer = 0.75 + 0.25 * sin(uTime * 2.4 + vUv.x * 14.0);
-        float alpha = caustics * edgeFade * 0.52 * shimmer;
-        if (alpha <= 0.004) discard;
+        // Finite-difference perturbed ripple normal in world space
+        float eps = 0.22;
+        float hC = waterHeight(vWorldPos.xz, uTime);
+        float hX = waterHeight(vWorldPos.xz + vec2(eps, 0.0), uTime);
+        float hZ = waterHeight(vWorldPos.xz + vec2(0.0, eps), uTime);
+        vec3 N = normalize(vec3((hC - hX) * 1.45, 1.0, (hC - hZ) * 1.45));
 
-        vec3 col = mix(uColor, vec3(1.0, 0.96, 0.84), caustics * 0.55);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uSunDir);
+        vec3 H = normalize(L + V);
+
+        // Physically grounded Schlick Fresnel (water F0 = 0.02)
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.5);
+
+        // Crisp sparkling sun/moon specular glints on capillary ripples
+        float spec = pow(max(dot(N, H), 0.0), 140.0) * 1.35 + pow(max(dot(N, H), 0.0), 28.0) * 0.14;
+
+        // Subtle underwater refracted caustic shimmer (visible mostly looking down, not glowing neon)
+        float cA = wNoise(vWorldPos.xz * 0.55 + vec2(uTime * 0.4, -uTime * 0.3));
+        float cB = wNoise(vWorldPos.xz * 0.85 - vec2(uTime * 0.32, uTime * 0.28));
+        float caustic = pow(clamp(1.0 - abs(cA - cB) * 3.2, 0.0, 1.0), 4.0);
+        float subCaustic = caustic * (1.0 - fresnel) * 0.22;
+
+        // Deep natural water body tint + delicate shoreline foam whisper
+        vec3 deepTint = mix(uColor * 0.32, uColor * 0.58, fresnel);
+        float foamBand = smoothstep(0.66, 0.84, r) * (1.0 - smoothstep(0.84, 0.96, r));
+        float foamNoise = smoothstep(0.42, 0.78, wNoise(vWorldPos.xz * 0.8 + uTime * 0.15));
+        float foam = foamBand * foamNoise * 0.24;
+
+        vec3 col = deepTint + uColor * subCaustic + vec3(1.0, 0.97, 0.90) * spec + vec3(0.88, 0.92, 0.95) * foam;
+        float alpha = clamp((0.18 + fresnel * 0.32 + subCaustic * 0.35 + spec * 0.45 + foam) * edgeFade, 0.0, 0.78);
         gl_FragColor = vec4(col, alpha);
       }
     `,
