@@ -344,6 +344,8 @@ export const CITY_MAP_CONFIG: MapConfig = {
       saturation: 1.18,
       vignette: 0.24,
       heatStrength: { low: 0.0, medium: 0.0, high: 0.0 },
+      shadowTint: [0.91, 0.94, 1.07],
+      highlightTint: [1.04, 0.97, 1.06],
     },
   },
   ground: {
