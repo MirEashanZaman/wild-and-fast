@@ -230,6 +230,7 @@ export function mountInstancedGLBProp(
         own(stdMat);
 
         const inst = new THREE.InstancedMesh(merged, stdMat, matrices.length);
+        inst.frustumCulled = false;
         inst.castShadow = options.castShadow ?? true;
         inst.receiveShadow = options.receiveShadow ?? true;
         matrices.forEach((mtx, idx) => inst.setMatrixAt(idx, mtx));
