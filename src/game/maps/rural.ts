@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
-import { createWaterCausticsMaterial } from '../shaders';
+import { createVolumetricShaftMaterial, createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -322,7 +322,7 @@ export const RURAL_MAP_CONFIG: MapConfig = {
     sunColor: '#fff3d6',
     sunIntensity: 2.95,
     exposure: 0.94,
-    enableLightShafts: false,
+    enableLightShafts: true,
     colorGrade: {
       exposure: 1.01,
       contrast: 1.03,
@@ -653,14 +653,31 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
   pondCaustics.renderOrder = 2;
   group.add(pondCaustics);
 
+  // 5. Volumetric Golden Meadow Sunbeams (5 additive shafts, auto-disabled on Low)
+  const lightShafts: THREE.Mesh[] = [];
+  const shaftMat = own(createVolumetricShaftMaterial('#fde68a', 0.14));
+  const shaftGeo = own(new THREE.CylinderGeometry(4.5, 14.5, 92, 12, 1, true));
+  const shaftTs = [0.05, 0.24, 0.46, 0.66, 0.85];
+  for (let i = 0; i < shaftTs.length; i++) {
+    const pt = curve.getPointAt(shaftTs[i]);
+    const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+    const side = i % 2 === 0 ? 1 : -1;
+    shaft.position.set(pt.x + side * 26, pt.y + 34, pt.z - 18);
+    shaft.rotation.z = -0.18;
+    shaft.renderOrder = 3;
+    group.add(shaft);
+    lightShafts.push(shaft);
+  }
+
   return {
-    lightShafts: [],
+    lightShafts,
     setPlanarReflectionsEnabled: (enabled: boolean) => {
       pondReflector.visible = enabled;
       pondFallback.visible = !enabled;
     },
     updateShaders: (timeSec: number) => {
       pondCausticsMat.uniforms.uTime.value = timeSec;
+      shaftMat.uniforms.uTime.value = timeSec;
     },
     dispose: () => {
       disposed = true;
