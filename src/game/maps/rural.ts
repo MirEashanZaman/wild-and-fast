@@ -94,13 +94,13 @@ function createPhotoscannedRuralTerrainMaterial(): {
   dispose: () => void;
 } {
   const mat = new THREE.MeshStandardMaterial({
-    color: '#b8cc9e',
-    normalScale: new THREE.Vector2(1.25, 1.25),
+    color: '#b4c998',
+    normalScale: new THREE.Vector2(1.75, 1.75),
     roughness: 1.0,
-    aoMapIntensity: 0.82,
+    aoMapIntensity: 0.88,
     metalness: 0.02,
   });
-  const opts = { repeatX: 44, repeatY: 44, anisotropy: 4 };
+  const opts = { repeatX: 96, repeatY: 96, anisotropy: 12 };
   const hDiff = loadKTX2Texture('/assets/textures/rural/aerial_grass_rock_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
   const hNor = loadKTX2Texture('/assets/textures/rural/aerial_grass_rock_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
   const hRough = loadKTX2Texture('/assets/textures/rural/aerial_grass_rock_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
@@ -128,9 +128,9 @@ function createPhotoscannedRuralRoadMaterial(): {
   const alphaMap = createRuralRoadEdgeAlphaMap();
   const mat = new THREE.MeshStandardMaterial({
     color: '#c9b497',
-    normalScale: new THREE.Vector2(1.4, 1.4),
+    normalScale: new THREE.Vector2(1.85, 1.85),
     roughness: 1.0,
-    aoMapIntensity: 0.85,
+    aoMapIntensity: 0.9,
     metalness: 0.02,
     alphaMap,
     transparent: true,
@@ -139,7 +139,7 @@ function createPhotoscannedRuralRoadMaterial(): {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const opts = { repeatX: 1, repeatY: 96, anisotropy: 8 };
+  const opts = { repeatX: 3, repeatY: 150, anisotropy: 12 };
   const hDiff = loadKTX2Texture('/assets/textures/rural/gravel_road_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
   const hNor = loadKTX2Texture('/assets/textures/rural/gravel_road_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
   const hRough = loadKTX2Texture('/assets/textures/rural/gravel_road_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
@@ -197,23 +197,23 @@ export const RURAL_MAP_CONFIG: MapConfig = {
   },
   sky: {
     hdriUrl: '/assets/hdri/meadow_2_1k.hdr',
-    backgroundIntensity: 0.95,
-    fogColor: '#bfd8c4',
-    fogDensity: 0.00095,
+    backgroundIntensity: 0.92,
+    fogColor: '#c8dfd0',
+    fogDensity: 0.00058,
     envIntensity: { low: 0.5, medium: 0.58, high: 0.68 },
   },
   lighting: {
     hemiSky: '#dcfce7',
     hemiGround: '#5c4d35',
-    hemiIntensity: 0.55,
+    hemiIntensity: 0.52,
     sunColor: '#fff3d6',
-    sunIntensity: 2.95,
-    exposure: 0.94,
+    sunIntensity: 3.1,
+    exposure: 0.96,
     enableLightShafts: true,
     colorGrade: {
-      exposure: 1.01,
-      contrast: 1.03,
-      saturation: 1.12,
+      exposure: 1.02,
+      contrast: 1.09,
+      saturation: 1.14,
       vignette: 0.16,
       heatStrength: { low: 0.0, medium: 0.0, high: 0.0 },
       shadowTint: [0.94, 0.99, 0.96],
