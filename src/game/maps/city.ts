@@ -58,13 +58,17 @@ function buildCityWetZones(): SurfaceZone[] {
   });
 }
 
-function createCityTerrainTexture(): THREE.CanvasTexture {
+function createCityTerrainTextures(): {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+} {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -74,7 +78,10 @@ function createCityTerrainTexture(): THREE.CanvasTexture {
       const grain = tileableFBM(u, v, 28, 3, 941);
       const damp = tileableFBM(u, v, 7, 3, 617);
       const isJoint = ((u * 8) % 1) < 0.025 || ((v * 8) % 1) < 0.025;
-      const puddleDark = damp > 0.58 ? 0.72 : 1.0;
+      const isPuddle = damp > 0.58;
+      const puddleDark = isPuddle ? 0.72 : 1.0;
+
+      heights[y * size + x] = isJoint ? 0.25 : isPuddle ? 0.48 : 0.52 + (macro - 0.5) * 0.22 + (grain - 0.5) * 0.20;
 
       let base = (22 + macro * 18 + grain * 12) * puddleDark;
       if (isJoint) base *= 0.62;
@@ -87,13 +94,22 @@ function createCityTerrainTexture(): THREE.CanvasTexture {
     }
   }
   ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(34, 34);
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const normalC = buildNormalMapFromHeight(heights, size, 2.4);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(34, 34);
+  map.anisotropy = 4;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const normalMap = new THREE.CanvasTexture(normalC);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(34, 34);
+  normalMap.anisotropy = 4;
+
+  return { map, normalMap };
 }
 
 function createWetAsphaltRoadTextures(): {
@@ -235,9 +251,11 @@ export const CITY_MAP_CONFIG: MapConfig = {
     terrainFriction: 0.95,
     terrainRestitution: 0.04,
     createTerrainMaterial: () => {
-      const map = createCityTerrainTexture();
+      const { map, normalMap } = createCityTerrainTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
+        normalMap,
+        normalScale: new THREE.Vector2(1.1, 1.1),
         roughness: 0.48,
         metalness: 0.16,
       });
@@ -245,6 +263,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
         material: mat,
         dispose: () => {
           map.dispose();
+          normalMap.dispose();
           mat.dispose();
         },
       };
