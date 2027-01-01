@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
@@ -612,8 +613,42 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     );
   }
 
+  // 4. Planar Reflection: Countryside Farm Pond in the open meadow (auto-disabled on Low for 60 FPS)
+  const pondX = 95;
+  const pondZ = -55;
+  const pondY = sampleGroundHeight(pondX, pondZ) + 0.28;
+  const pondGeo = own(new THREE.CircleGeometry(21, 32));
+  const pondReflector = new Reflector(pondGeo, {
+    clipBias: 0.003,
+    textureWidth: 256,
+    textureHeight: 256,
+    color: 0x5b8a78,
+  });
+  pondReflector.rotation.x = -Math.PI / 2;
+  pondReflector.position.set(pondX, pondY, pondZ);
+  group.add(pondReflector);
+  localDisposables.push({ dispose: () => pondReflector.dispose() });
+
+  const pondFallbackMat = own(new THREE.MeshPhysicalMaterial({
+    color: '#3b7a6b',
+    roughness: 0.08,
+    metalness: 0.12,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.85,
+  }));
+  const pondFallback = new THREE.Mesh(pondGeo, pondFallbackMat);
+  pondFallback.rotation.x = -Math.PI / 2;
+  pondFallback.position.set(pondX, pondY, pondZ);
+  pondFallback.visible = false;
+  group.add(pondFallback);
+
   return {
     lightShafts: [],
+    setPlanarReflectionsEnabled: (enabled: boolean) => {
+      pondReflector.visible = enabled;
+      pondFallback.visible = !enabled;
+    },
     dispose: () => {
       disposed = true;
       for (const r of localDisposables) {
