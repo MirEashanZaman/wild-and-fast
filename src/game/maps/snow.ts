@@ -713,9 +713,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.updateMatrix();
       rockMatrices.push(dummy.matrix.clone());
       rockPositions.push({ x: rx, z: rz });
-      if (s >= 1.6) {
-        addCylinderCollider(rx, ry + sy * 0.5, rz, sy * 0.75, visualRadius * 0.92, 'rock');
-      }
+      addCylinderCollider(rx, ry + sy * 0.5, rz, sy * 0.75, visualRadius * 0.92, 'rock');
     }
   }
 
@@ -748,6 +746,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     }));
     applySubsurfaceScattering(lod1Mat, '#6ee7b7', 0.36, 0.22);
     pineLod1Mesh = new THREE.InstancedMesh(lod1Geo, lod1Mat, pineMatrices.length);
+    pineLod1Mesh.frustumCulled = false;
     pineLod1Mesh.castShadow = false;
     pineLod1Mesh.receiveShadow = true;
     pineLod1Mesh.count = 0;
@@ -865,6 +864,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     rockMat.needsUpdate = true;
 
     rockLod0Mesh = new THREE.InstancedMesh(rockGeoLod0, rockMat, rockMatrices.length);
+    rockLod0Mesh.frustumCulled = false;
     rockLod0Mesh.castShadow = true;
     rockLod0Mesh.receiveShadow = true;
     rockMatrices.forEach((m, idx) => rockLod0Mesh!.setMatrixAt(idx, m));
@@ -872,6 +872,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     group.add(rockLod0Mesh);
 
     rockLod1Mesh = new THREE.InstancedMesh(rockGeoLod1, rockMat, rockMatrices.length);
+    rockLod1Mesh.frustumCulled = false;
     rockLod1Mesh.castShadow = false;
     rockLod1Mesh.receiveShadow = true;
     rockLod1Mesh.count = 0;
@@ -891,6 +892,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     metalness: 0.35,
   }));
   const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, poleCount);
+  poleInst.frustumCulled = false;
   for (let i = 0; i < poleCount; i++) {
     const t = i / poleCount;
     const pt = curve.getPointAt(t);
@@ -1037,15 +1039,18 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     if (check.dist < check.sample.limits.rockClearanceRadius + 0.5) continue;
 
     const gy = sampleGroundHeight(p.x, p.z);
+    const railYaw = Math.atan2(tan.x, tan.z);
     dummy.position.set(p.x, gy + 0.6, p.z);
-    dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
+    dummy.rotation.set(0, railYaw, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     railMatrices.push(dummy.matrix.clone());
+    ctx.addBoxCollider(p.x, gy + 0.6, p.z, 0.25, 0.6, 2.4, railYaw, 'barrier');
   }
   if (railMatrices.length > 0) {
     const railGeo = own(new THREE.BoxGeometry(0.28, 0.95, 4.8));
     const railInst = new THREE.InstancedMesh(railGeo, chaletTimberMat, railMatrices.length);
+    railInst.frustumCulled = false;
     railInst.castShadow = true;
     railInst.receiveShadow = true;
     railMatrices.forEach((m, idx) => railInst.setMatrixAt(idx, m));
