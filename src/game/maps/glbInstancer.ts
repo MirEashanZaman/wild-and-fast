@@ -259,3 +259,168 @@ function disposeGLTFScene(root: THREE.Object3D) {
     }
   });
 }
+
+export interface WaterShorelineOptions {
+  x: number;
+  z: number;
+  waterY: number;
+  radius: number;
+  boulderCount?: number;
+  fernCount?: number;
+  includePier?: boolean;
+  includeBoat?: boolean;
+  snowCap?: boolean;
+  fernSssColor?: string;
+  seed?: number;
+  sampleGroundHeight: (x: number, z: number) => number;
+  addCylinderCollider?: (
+    x: number,
+    y: number,
+    z: number,
+    halfHeight: number,
+    radius: number,
+    kind: 'rock' | 'barrier' | 'tree' | 'building' | 'mesa' | 'arch' | 'palm' | 'gate'
+  ) => number;
+}
+
+/**
+ * Frames a map's central pond/lake/oasis/harbor with realistic instanced shoreline boulders,
+ * wetland ferns, a weathered wooden pier, and a moored rowboat.
+ */
+export function mountWaterShoreline(
+  parent: THREE.Group,
+  opts: WaterShorelineOptions,
+  isDisposed: () => boolean,
+  own: <T extends { dispose: () => void }>(r: T) => T
+): void {
+  const { x, z, waterY, radius, sampleGroundHeight, addCylinderCollider } = opts;
+  let s = opts.seed ?? 1337;
+  const rand = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const dummy = new THREE.Object3D();
+
+  // 1. Natural Shoreline Boulders ringing the bank
+  const boulderCount = opts.boulderCount ?? 14;
+  if (boulderCount > 0) {
+    const boulderMats: THREE.Matrix4[] = [];
+    for (let i = 0; i < boulderCount; i++) {
+      const a = (i / boulderCount) * Math.PI * 2 + (rand() - 0.5) * 0.25;
+      // Leave a clean gap near angle 0.85 rad if a wooden pier is placed there
+      if (opts.includePier && Math.abs(Math.atan2(Math.sin(a - 0.85), Math.cos(a - 0.85))) < 0.36) {
+        continue;
+      }
+      const dist = radius * (0.94 + rand() * 0.16);
+      const bx = x + Math.cos(a) * dist;
+      const bz = z + Math.sin(a) * dist;
+      const by = Math.max(waterY - 0.35, sampleGroundHeight(bx, bz) - 0.28);
+      const scale = 0.75 + rand() * 0.85;
+      dummy.position.set(bx, by, bz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(scale * (0.9 + rand() * 0.35), scale, scale * (0.9 + rand() * 0.35));
+      dummy.updateMatrix();
+      boulderMats.push(dummy.matrix.clone());
+      addCylinderCollider?.(bx, by + 0.85 * scale, bz, 0.85 * scale, 1.15 * scale, 'rock');
+    }
+    mountInstancedGLBProp(
+      '/assets/props/shore_boulder.glb',
+      parent,
+      boulderMats,
+      {
+        targetHeight: 1.55,
+        castShadow: true,
+        receiveShadow: true,
+        snowCapRoof: opts.snowCap,
+      },
+      isDisposed,
+      own
+    );
+  }
+
+  // 2. Wetland Shoreline Ferns / Reeds with backlit SSS
+  const fernCount = opts.fernCount ?? 0;
+  if (fernCount > 0) {
+    const fernMats: THREE.Matrix4[] = [];
+    for (let i = 0; i < fernCount; i++) {
+      const a = (i / fernCount) * Math.PI * 2 + (rand() - 0.5) * 0.22;
+      if (opts.includePier && Math.abs(Math.atan2(Math.sin(a - 0.85), Math.cos(a - 0.85))) < 0.32) {
+        continue;
+      }
+      const dist = radius * (0.98 + rand() * 0.2);
+      const fx = x + Math.cos(a) * dist;
+      const fz = z + Math.sin(a) * dist;
+      const fy = Math.max(waterY - 0.1, sampleGroundHeight(fx, fz) - 0.08);
+      const scale = 0.8 + rand() * 0.75;
+      dummy.position.set(fx, fy, fz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      fernMats.push(dummy.matrix.clone());
+    }
+    mountInstancedGLBProp(
+      '/assets/props/shore_fern.glb',
+      parent,
+      fernMats,
+      {
+        targetHeight: 1.15,
+        castShadow: false,
+        receiveShadow: true,
+        foliageSssColor: opts.fernSssColor ?? '#84cc16',
+      },
+      isDisposed,
+      own
+    );
+  }
+
+  // 3. Weathered Wooden Pier extending from the bank over the water
+  if (opts.includePier) {
+    const pierAngle = 0.85;
+    const px = x + Math.cos(pierAngle) * (radius * 0.88);
+    const pz = z + Math.sin(pierAngle) * (radius * 0.88);
+    const pierYaw = Math.atan2(x - px, z - pz);
+    dummy.position.set(px, waterY - 0.45, pz);
+    dummy.rotation.set(0, pierYaw, 0);
+    dummy.scale.setScalar(1.0);
+    dummy.updateMatrix();
+    mountInstancedGLBProp(
+      '/assets/props/wooden_pier.glb',
+      parent,
+      [dummy.matrix.clone()],
+      {
+        targetHeight: 4.4,
+        castShadow: true,
+        receiveShadow: true,
+      },
+      isDisposed,
+      own
+    );
+    addCylinderCollider?.(px, waterY + 1.8, pz, 1.8, 3.2, 'building');
+  }
+
+  // 4. Moored Wooden Rowboat floating calmly near the pier / cove
+  if (opts.includeBoat) {
+    const boatAngle = opts.includePier ? 1.18 : 0.7;
+    const bx = x + Math.cos(boatAngle) * (radius * 0.56);
+    const bz = z + Math.sin(boatAngle) * (radius * 0.56);
+    dummy.position.set(bx, waterY - 0.14, bz);
+    dummy.rotation.set(0, boatAngle + 1.1, 0);
+    dummy.scale.setScalar(1.0);
+    dummy.updateMatrix();
+    mountInstancedGLBProp(
+      '/assets/props/wooden_boat.glb',
+      parent,
+      [dummy.matrix.clone()],
+      {
+        targetHeight: 0.95,
+        castShadow: true,
+        receiveShadow: true,
+      },
+      isDisposed,
+      own
+    );
+  }
+}
