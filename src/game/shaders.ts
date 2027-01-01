@@ -454,7 +454,96 @@ export function applySubsurfaceScattering<T extends THREE.MeshStandardMaterial>(
   return mat;
 }
 
-/** Ensures geometry has a uv1 channel so Three.js aoMap renders properly */
+/**
+ * Photorealistic HDR Sun / Moon Celestial Disc + Atmospheric Mie Corona:
+ * - Sun mode (Desert/Snow/Rural): blazing HDR photosphere + Mie glow + subtle optical flare
+ * - Moon mode (City): procedural lunar maria/limb-darkened full moon + cool nocturnal halo
+ * Always positioned at sky infinity along sunDirection (1 draw call, zero FPS overhead).
+ */
+export function createCelestialBody(isMoon: boolean, colorHex: string): THREE.Mesh {
+  const size = isMoon ? 165 : 290;
+  const geo = new THREE.PlaneGeometry(size, size);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    blending: isMoon ? THREE.NormalBlending : THREE.AdditiveBlending,
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uIsMoon: { value: isMoon ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uIsMoon;
+      varying vec2 vUv;
+
+      float cHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float cNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(cHash(i), cHash(i + vec2(1.0, 0.0)), u.x),
+          mix(cHash(i + vec2(0.0, 1.0)), cHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+
+        if (uIsMoon > 0.5) {
+          // Crisp limb-darkened full moon with subtle lunar maria + cool atmospheric night halo
+          float disc = 1.0 - smoothstep(0.20, 0.225, r);
+          float maria = cNoise(p * 11.0 + 3.2) * 0.6 + cNoise(p * 24.0 - 1.7) * 0.4;
+          float limb = clamp(sqrt(max(0.0, 1.0 - (r / 0.225) * (r / 0.225))), 0.0, 1.0);
+          vec3 moonSurf = mix(vec3(0.76, 0.82, 0.90), vec3(1.18, 1.24, 1.32), smoothstep(0.28, 0.72, maria));
+          moonSurf *= mix(0.68, 1.15, limb);
+
+          float halo = exp(-r * 4.4) * 0.48 + exp(-r * 1.9) * 0.14;
+          vec3 col = moonSurf * disc * 1.35 + uColor * halo;
+          float alpha = clamp(disc + halo * 0.85, 0.0, 1.0) * smoothstep(1.0, 0.82, r);
+          gl_FragColor = vec4(col, alpha);
+        } else {
+          // Photorealistic HDR Solar Photosphere + Mie scattering corona + delicate optical glint
+          float disc = 1.0 - smoothstep(0.085, 0.115, r);
+          float innerGlow = exp(-r * 7.5) * 1.45;
+          float outerCorona = exp(-r * 2.6) * 0.34;
+          // Subtle horizontal anamorphic atmospheric streak
+          float streak = exp(-abs(p.y) * 24.0) * exp(-abs(p.x) * 3.2) * 0.28;
+          float edgeMask = smoothstep(1.0, 0.72, r);
+
+          vec3 coreCol = vec3(1.0, 0.98, 0.92) * disc * 4.2;
+          vec3 haloCol = uColor * (innerGlow + outerCorona + streak);
+          vec3 col = (coreCol + haloCol) * edgeMask;
+          float alpha = clamp((disc + innerGlow * 0.7 + outerCorona + streak) * edgeMask, 0.0, 1.0);
+          gl_FragColor = vec4(col, alpha);
+        }
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  return mesh;
+}
+
+/**
+ * Ensures geometry has a uv1 channel so Three.js aoMap renders properly
+ */
 export function ensureAOChannel(geo: THREE.BufferGeometry) {
   if (!geo.attributes.uv1 && geo.attributes.uv) {
     geo.setAttribute('uv1', geo.attributes.uv);
