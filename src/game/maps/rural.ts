@@ -329,6 +329,8 @@ export const RURAL_MAP_CONFIG: MapConfig = {
       saturation: 1.12,
       vignette: 0.16,
       heatStrength: { low: 0.0, medium: 0.0, high: 0.0 },
+      shadowTint: [0.94, 0.99, 0.96],
+      highlightTint: [1.05, 1.02, 0.94],
     },
   },
   ground: {
