@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { loadKTX2Texture } from '../ktx2';
 import { createVolumetricShaftMaterial, createWaterCausticsMaterial } from '../shaders';
-import { mountInstancedGLBProp } from './glbInstancer';
+import { mountInstancedGLBProp, mountWaterShoreline } from './glbInstancer';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -191,7 +191,14 @@ export const RURAL_MAP_CONFIG: MapConfig = {
       if (dist <= halfRoad) return roadY;
       const blend = THREE.MathUtils.smoothstep(dist, halfRoad, halfRoad + 26);
       const outerHills = Math.max(0, (dist - 130) * 0.09);
-      return THREE.MathUtils.lerp(roadY, roadY + hills + outerHills, blend);
+      let h = THREE.MathUtils.lerp(roadY, roadY + hills + outerHills, blend);
+      // Carve a natural recessed pond basin around (95, -55) so water sits below the grass bank
+      const pd = Math.hypot(x - 95, z - -55);
+      if (pd < 27) {
+        const bowl = 1.0 - THREE.MathUtils.smoothstep(pd, 13, 27);
+        h -= bowl * 2.3;
+      }
+      return h;
     },
     surfaceZones: buildRuralMudZones(),
   },
@@ -455,10 +462,10 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     );
   }
 
-  // 4. Planar Reflection: Countryside Farm Pond in the open meadow (auto-disabled on Low for 60 FPS)
+  // 4. Planar Reflection: Recessed Countryside Farm Pond + Pier, Boat, Boulders & Ferns
   const pondX = 95;
   const pondZ = -55;
-  const pondY = sampleGroundHeight(pondX, pondZ) + 0.28;
+  const pondY = sampleGroundHeight(pondX + 24, pondZ) - 0.55;
   const pondGeo = own(new THREE.CircleGeometry(21, 32));
   const pondReflector = new Reflector(pondGeo, {
     clipBias: 0.003,
@@ -493,6 +500,26 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
   pondCaustics.position.set(pondX, pondY + 0.06, pondZ);
   pondCaustics.renderOrder = 2;
   group.add(pondCaustics);
+
+  mountWaterShoreline(
+    group,
+    {
+      x: pondX,
+      z: pondZ,
+      waterY: pondY,
+      radius: 20.5,
+      boulderCount: 16,
+      fernCount: 24,
+      includePier: true,
+      includeBoat: true,
+      fernSssColor: '#84cc16',
+      seed: 1991,
+      sampleGroundHeight,
+      addCylinderCollider,
+    },
+    () => disposed,
+    own
+  );
 
   // 5. Volumetric Golden Meadow Sunbeams (5 additive shafts, auto-disabled on Low)
   const lightShafts: THREE.Mesh[] = [];
