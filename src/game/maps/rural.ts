@@ -305,9 +305,8 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     group.add(mud);
   }
 
-  // 2. Instanced Wooden Post-and-Rail Fences along outer pastures (strictly outside rockClearanceRadius)
+  // 2. Realistic Instanced Wooden Farm Fences along outer pastures (strictly outside rockClearanceRadius)
   const fencePostMats: THREE.Matrix4[] = [];
-  const fenceRailMats: THREE.Matrix4[] = [];
   const fenceSegs = 88;
   for (let i = 0; i < fenceSegs; i++) {
     const t = i / fenceSegs;
@@ -323,36 +322,28 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
       const fp = pt.clone().addScaledVector(right, side * (lim.rockClearanceRadius + 1.2));
       const fy = sampleGroundHeight(fp.x, fp.z);
 
-      dummy.position.set(fp.x, fy + 0.75, fp.z);
+      dummy.position.set(fp.x, fy - 0.05, fp.z);
       dummy.quaternion.copy(q);
-      dummy.scale.set(0.18, 1.5, 0.18);
+      dummy.scale.set(1.0, 1.0, 1.4);
       dummy.updateMatrix();
       fencePostMats.push(dummy.matrix.clone());
-
-      // Upper & lower horizontal rails
-      for (const railY of [0.55, 1.12]) {
-        dummy.position.set(fp.x, fy + railY, fp.z);
-        dummy.quaternion.copy(q);
-        dummy.scale.set(0.1, 0.14, 4.6);
-        dummy.updateMatrix();
-        fenceRailMats.push(dummy.matrix.clone());
-      }
-      addBoxCollider(fp.x, fy + 0.75, fp.z, 0.22, 0.75, 2.3, yaw, 'barrier');
+      addBoxCollider(fp.x, fy + 0.75, fp.z, 0.24, 0.78, 2.2, yaw, 'barrier');
     }
   }
 
-  const unitBox = own(new THREE.BoxGeometry(1, 1, 1));
-  const woodMat = own(new THREE.MeshStandardMaterial({ color: '#7c5533', roughness: 0.9 }));
   if (fencePostMats.length > 0) {
-    const pInst = new THREE.InstancedMesh(unitBox, woodMat, fencePostMats.length);
-    pInst.frustumCulled = false;
-    fencePostMats.forEach((m, idx) => pInst.setMatrixAt(idx, m));
-    pInst.instanceMatrix.needsUpdate = true;
-    const rInst = new THREE.InstancedMesh(unitBox, woodMat, fenceRailMats.length);
-    rInst.frustumCulled = false;
-    fenceRailMats.forEach((m, idx) => rInst.setMatrixAt(idx, m));
-    rInst.instanceMatrix.needsUpdate = true;
-    group.add(pInst, rInst);
+    mountInstancedGLBProp(
+      '/assets/props/wooden_fence.glb',
+      group,
+      fencePostMats,
+      {
+        targetHeight: 1.55,
+        castShadow: true,
+        receiveShadow: true,
+      },
+      () => disposed,
+      own
+    );
   }
 
   // 3. Instanced Red Farmhouses/Barns, Golden Hay Bales & Green Countryside Trees
@@ -394,13 +385,15 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     const ry = sampleGroundHeight(rx, rz);
 
     if (seededRand() < 0.35) {
-      // Golden cylindrical hay bale
-      dummy.position.set(rx, ry + 0.95, rz);
-      dummy.rotation.set(Math.PI / 2, seededRand() * Math.PI * 2, 0);
-      dummy.scale.setScalar(1.0 + seededRand() * 0.25);
+      // Realistic stacked hay bale cluster (keep wide clearance from road)
+      if (dist < minTrackCorridor + 5.2) continue;
+      const hs = 0.65 + seededRand() * 0.22;
+      dummy.position.set(rx, ry - 0.08, rz);
+      dummy.rotation.set(0, seededRand() * Math.PI * 2, 0);
+      dummy.scale.setScalar(hs);
       dummy.updateMatrix();
       hayMats.push(dummy.matrix.clone());
-      addCylinderCollider(rx, ry + 0.95, rz, 0.95, 1.1, 'rock');
+      addCylinderCollider(rx, ry + 0.9 * hs, rz, 0.9 * hs, 2.4 * hs, 'rock');
     } else {
       // Leafy countryside oak/maple tree
       const s = 0.85 + seededRand() * 0.9;
@@ -429,16 +422,20 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     );
   }
 
+  // Realistic instanced Hay Bale Stacks (Sketchfab CC-BY 4.0, Meshopt + WebP)
   if (hayMats.length > 0) {
-    const hayGeo = own(new THREE.CylinderGeometry(0.95, 0.95, 1.7, 10));
-    const hayMat = own(new THREE.MeshStandardMaterial({ color: '#d4a338', roughness: 0.95 }));
-    const hInst = new THREE.InstancedMesh(hayGeo, hayMat, hayMats.length);
-    hInst.frustumCulled = false;
-    hInst.castShadow = true;
-    hInst.receiveShadow = true;
-    hayMats.forEach((m, idx) => hInst.setMatrixAt(idx, m));
-    hInst.instanceMatrix.needsUpdate = true;
-    group.add(hInst);
+    mountInstancedGLBProp(
+      '/assets/props/hay_bales.glb',
+      group,
+      hayMats,
+      {
+        targetHeight: 1.35,
+        castShadow: true,
+        receiveShadow: true,
+      },
+      () => disposed,
+      own
+    );
   }
 
   // Realistic instanced Countryside Oak Trees (Sketchfab CC-BY 4.0, merged to 2 draw calls!)
