@@ -3,7 +3,7 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadKTX2Texture } from '../ktx2';
 import { createVolumetricShaftMaterial, createWaterCausticsMaterial, ensureAOChannel } from '../shaders';
-import { mountInstancedGLBProp } from './glbInstancer';
+import { mountInstancedGLBProp, mountWaterShoreline } from './glbInstancer';
 import type {
   MapConfig,
   MapSceneryContext,
@@ -1012,10 +1012,10 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     lightShafts.push(shaft);
   }
 
-  // 8. Planar Reflection: Frozen Glacial Mirror Lake in the open south valley (auto-disabled on Low for 60 FPS)
+  // 8. Planar Reflection: Frozen Glacial Tarn + Snow-Capped Shoreline Boulders & Cove Boat
   const lakeX = -70;
   const lakeZ = 105;
-  const lakeY = sampleGroundHeight(lakeX, lakeZ) + 0.35;
+  const lakeY = sampleGroundHeight(lakeX, lakeZ) + 0.25;
   const lakeGeo = own(new THREE.CircleGeometry(22, 32));
   const lakeReflector = new Reflector(lakeGeo, {
     clipBias: 0.003,
@@ -1050,6 +1050,26 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   lakeCaustics.position.set(lakeX, lakeY + 0.06, lakeZ);
   lakeCaustics.renderOrder = 2;
   group.add(lakeCaustics);
+
+  mountWaterShoreline(
+    group,
+    {
+      x: lakeX,
+      z: lakeZ,
+      waterY: lakeY,
+      radius: 21.5,
+      boulderCount: 16,
+      fernCount: 0,
+      includePier: false,
+      includeBoat: true,
+      snowCap: true,
+      seed: 90211,
+      sampleGroundHeight,
+      addCylinderCollider,
+    },
+    () => disposed,
+    own
+  );
 
   let lastLodUpdateSec = -1;
   const ROCK_LOD_DIST_SQ = 80 * 80;
