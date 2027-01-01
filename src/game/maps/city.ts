@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
-import { createWaterCausticsMaterial } from '../shaders';
+import { createVolumetricShaftMaterial, createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -306,7 +306,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
     sunColor: '#a5b4fc',
     sunIntensity: 1.55,
     exposure: 1.04,
-    enableLightShafts: false,
+    enableLightShafts: true,
     colorGrade: {
       exposure: 1.06,
       contrast: 1.06,
@@ -662,14 +662,31 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   basinCaustics.renderOrder = 2;
   group.add(basinCaustics);
 
+  // 5. Volumetric Neon-Blue / Moonlight Shafts (5 additive skybeams, auto-disabled on Low)
+  const lightShafts: THREE.Mesh[] = [];
+  const shaftMat = own(createVolumetricShaftMaterial('#818cf8', 0.14));
+  const shaftGeo = own(new THREE.CylinderGeometry(4.0, 14.0, 96, 12, 1, true));
+  const shaftTs = [0.06, 0.25, 0.48, 0.68, 0.88];
+  for (let i = 0; i < shaftTs.length; i++) {
+    const pt = curve.getPointAt(shaftTs[i]);
+    const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+    const side = i % 2 === 0 ? 1 : -1;
+    shaft.position.set(pt.x + side * 28, pt.y + 38, pt.z - 16);
+    shaft.rotation.z = side * 0.16;
+    shaft.renderOrder = 3;
+    group.add(shaft);
+    lightShafts.push(shaft);
+  }
+
   return {
-    lightShafts: [],
+    lightShafts,
     setPlanarReflectionsEnabled: (enabled: boolean) => {
       basinReflector.visible = enabled;
       basinFallback.visible = !enabled;
     },
     updateShaders: (timeSec: number) => {
       basinCausticsMat.uniforms.uTime.value = timeSec;
+      shaftMat.uniforms.uTime.value = timeSec;
     },
     dispose: () => {
       disposed = true;
