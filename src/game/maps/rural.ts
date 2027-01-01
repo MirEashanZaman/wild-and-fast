@@ -499,6 +499,7 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
         dummy.updateMatrix();
         fenceRailMats.push(dummy.matrix.clone());
       }
+      addBoxCollider(fp.x, fy + 0.75, fp.z, 0.22, 0.75, 2.3, yaw, 'barrier');
     }
   }
 
@@ -506,9 +507,11 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
   const woodMat = own(new THREE.MeshStandardMaterial({ color: '#7c5533', roughness: 0.9 }));
   if (fencePostMats.length > 0) {
     const pInst = new THREE.InstancedMesh(unitBox, woodMat, fencePostMats.length);
+    pInst.frustumCulled = false;
     fencePostMats.forEach((m, idx) => pInst.setMatrixAt(idx, m));
     pInst.instanceMatrix.needsUpdate = true;
     const rInst = new THREE.InstancedMesh(unitBox, woodMat, fenceRailMats.length);
+    rInst.frustumCulled = false;
     fenceRailMats.forEach((m, idx) => rInst.setMatrixAt(idx, m));
     rInst.instanceMatrix.needsUpdate = true;
     group.add(pInst, rInst);
@@ -592,6 +595,7 @@ function buildRuralScenery(ctx: MapSceneryContext): MapSceneryResult {
     const hayGeo = own(new THREE.CylinderGeometry(0.95, 0.95, 1.7, 10));
     const hayMat = own(new THREE.MeshStandardMaterial({ color: '#d4a338', roughness: 0.95 }));
     const hInst = new THREE.InstancedMesh(hayGeo, hayMat, hayMats.length);
+    hInst.frustumCulled = false;
     hInst.castShadow = true;
     hInst.receiveShadow = true;
     hayMats.forEach((m, idx) => hInst.setMatrixAt(idx, m));
