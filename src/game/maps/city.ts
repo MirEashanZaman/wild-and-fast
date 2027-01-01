@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { buildNormalMapFromHeight, tileableFBM } from '../textures';
+import { createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -652,11 +653,23 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   basinFallback.visible = false;
   group.add(basinFallback);
 
+  // Animated neon-cyan harbor water caustics overlay
+  const basinCausticsMat = own(createWaterCausticsMaterial());
+  basinCausticsMat.uniforms.uColor.value.set('#38bdf8');
+  const basinCaustics = new THREE.Mesh(basinGeo, basinCausticsMat);
+  basinCaustics.rotation.x = -Math.PI / 2;
+  basinCaustics.position.set(basinX, basinY + 0.06, basinZ);
+  basinCaustics.renderOrder = 2;
+  group.add(basinCaustics);
+
   return {
     lightShafts: [],
     setPlanarReflectionsEnabled: (enabled: boolean) => {
       basinReflector.visible = enabled;
       basinFallback.visible = !enabled;
+    },
+    updateShaders: (timeSec: number) => {
+      basinCausticsMat.uniforms.uTime.value = timeSec;
     },
     dispose: () => {
       disposed = true;
