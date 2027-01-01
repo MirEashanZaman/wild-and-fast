@@ -378,8 +378,9 @@ export function buildTrack(
   const boostTex = trackDisposable(isAlpine ? createAlpineBoostPadTexture() : createBoostPadTexture());
   const boostMat = trackDisposable(new THREE.MeshStandardMaterial({
     map: boostTex,
-    emissive: new THREE.Color(isAlpine ? '#38bdf8' : '#ff8c1a'),
-    emissiveIntensity: 1.8,
+    emissive: new THREE.Color(isAlpine ? '#7dd3fc' : '#ffb347'),
+    emissiveMap: boostTex,
+    emissiveIntensity: 2.1,
     roughness: 0.3,
   }));
   const boostGeo = trackDisposable(new THREE.BoxGeometry(4.8, 0.12, 7.5));
@@ -639,6 +640,9 @@ function buildStartGantry(
   const bannerGeo = own(new THREE.BoxGeometry(halfW * 2 + 1.4, 2.2, 0.6));
   const bannerMat = own(new THREE.MeshStandardMaterial({
     map: bannerTex,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap: bannerTex,
+    emissiveIntensity: 0.42,
     roughness: 0.4,
   }));
   const banner = new THREE.Mesh(bannerGeo, bannerMat);
@@ -729,6 +733,9 @@ function buildCheckpointGate(
     );
     const bannerMat = own(new THREE.MeshStandardMaterial({
       map: bannerTex,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: bannerTex,
+      emissiveIntensity: 0.38,
       roughness: 0.42,
       metalness: 0.15,
     }));
