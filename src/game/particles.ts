@@ -43,8 +43,13 @@ export class DesertParticleSystem {
   private readonly driftColor = new THREE.Color('#e8c394');
   private readonly nitroColor = new THREE.Color('#ff8c32');
 
-  // Ambient soft circular sun-lit desert dust motes / snowfall / rain
+  // Ambient soft circular sun-lit desert dust motes / snowfall
   private windMotes: THREE.Points;
+  // Crisp 3D elongated wind-slanted rain streaks (1 draw call, LineSegments)
+  private rainLines: THREE.LineSegments;
+  private readonly rainCount = 480;
+  private readonly rainBox = 66;
+  private readonly rainDrops: { x: number; y: number; z: number; speed: number; len: number }[] = [];
   private moteMode: 'wind' | 'snow' | 'rain' | 'none' = 'wind';
   private readonly moteCount = 260;
   private readonly moteBox = 72;
@@ -177,13 +182,52 @@ export class DesertParticleSystem {
     this.windMotes = new THREE.Points(moteGeo, moteMat);
     this.windMotes.frustumCulled = false;
     scene.add(this.windMotes);
+
+    // 3D elongated wind-slanted rain streaks (single LineSegments draw call)
+    const rainPositions = new Float32Array(this.rainCount * 2 * 3);
+    for (let i = 0; i < this.rainCount; i++) {
+      const drop = {
+        x: (Math.random() - 0.5) * this.rainBox,
+        y: Math.random() * 20 + 0.5,
+        z: (Math.random() - 0.5) * this.rainBox,
+        speed: 28 + Math.random() * 12,
+        len: 1.05 + Math.random() * 0.75,
+      };
+      this.rainDrops.push(drop);
+      const base = i * 6;
+      rainPositions[base] = drop.x;
+      rainPositions[base + 1] = drop.y + drop.len;
+      rainPositions[base + 2] = drop.z;
+      rainPositions[base + 3] = drop.x + 0.14;
+      rainPositions[base + 4] = drop.y;
+      rainPositions[base + 5] = drop.z + 0.06;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    const rainPosAttr = new THREE.BufferAttribute(rainPositions, 3);
+    rainPosAttr.setUsage(THREE.DynamicDrawUsage);
+    rainGeo.setAttribute('position', rainPosAttr);
+    const rainMat = new THREE.LineBasicMaterial({
+      color: '#bae6fd',
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.rainLines.renderOrder = 4;
+    scene.add(this.rainLines);
   }
 
   public setQuality(preset: QualityPreset, pixelRatio: number) {
     this.activeBudget = preset === 'low' ? 180 : preset === 'medium' ? 360 : this.maxCount;
     this.material.uniforms.uPixelRatio.value = pixelRatio;
+    const rainBudget = preset === 'low' ? 220 : preset === 'medium' ? 360 : this.rainCount;
+    this.rainLines.geometry.setDrawRange(0, rainBudget * 2);
+    this.rainLines.visible = this.moteMode === 'rain';
     this.windMotes.visible =
-      this.moteMode === 'snow' || (preset !== 'low' && this.moteMode !== 'none');
+      this.moteMode === 'snow' || (preset !== 'low' && this.moteMode === 'wind');
   }
 
   /** Applies map-specific weather palette and ambient particle motion (wind / snow / rain) */
@@ -198,12 +242,18 @@ export class DesertParticleSystem {
     this.moteMode = weather.ambientMoteMode;
     const mat = this.windMotes.material as THREE.PointsMaterial;
     mat.color.set(weather.ambientMoteColor);
-    mat.size = weather.ambientMoteMode === 'snow' ? 0.56 : weather.ambientMoteMode === 'rain' ? 0.28 : 0.38;
+    mat.size = weather.ambientMoteMode === 'snow' ? 0.56 : 0.38;
     mat.opacity = weather.ambientMoteMode === 'snow' ? 0.82 : 0.42;
     mat.blending = weather.ambientMoteMode === 'snow' ? THREE.NormalBlending : THREE.AdditiveBlending;
     mat.needsUpdate = true;
+
+    const rMat = this.rainLines.material as THREE.LineBasicMaterial;
+    rMat.color.set(weather.ambientMoteColor);
+    rMat.needsUpdate = true;
+
+    this.rainLines.visible = this.moteMode === 'rain';
     this.windMotes.visible =
-      this.moteMode === 'snow' || (this.activeBudget > 180 && this.moteMode !== 'none');
+      this.moteMode === 'snow' || (this.activeBudget > 180 && this.moteMode === 'wind');
   }
 
   /**
@@ -268,6 +318,37 @@ export class DesertParticleSystem {
   }
 
   public update(dt: number, anchorPos?: THREE.Vector3) {
+    if (anchorPos && this.rainLines.visible) {
+      const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const half = this.rainBox * 0.5;
+      const activeRain = Math.min(this.rainCount, Math.floor(this.rainLines.geometry.drawRange.count / 2) || this.rainCount);
+      for (let i = 0; i < activeRain; i++) {
+        const d = this.rainDrops[i];
+        d.x += 2.4 * dt;
+        d.y -= d.speed * dt;
+        d.z += 1.1 * dt;
+
+        if (d.x - anchorPos.x > half) d.x -= this.rainBox;
+        if (d.x - anchorPos.x < -half) d.x += this.rainBox;
+        if (d.z - anchorPos.z > half) d.z -= this.rainBox;
+        if (d.z - anchorPos.z < -half) d.z += this.rainBox;
+        if (d.y < anchorPos.y - 1.5 || d.y > anchorPos.y + 22) {
+          d.y = anchorPos.y + 15 + Math.random() * 6;
+        }
+
+        const base = i * 6;
+        // Wind-slanted top -> bottom rain streak
+        arr[base] = d.x - 0.14;
+        arr[base + 1] = d.y + d.len;
+        arr[base + 2] = d.z - 0.06;
+        arr[base + 3] = d.x;
+        arr[base + 4] = d.y;
+        arr[base + 5] = d.z;
+      }
+      posAttr.needsUpdate = true;
+    }
+
     if (anchorPos && this.windMotes.visible) {
       const posAttr = this.windMotes.geometry.attributes.position as THREE.BufferAttribute;
       const half = this.moteBox * 0.5;
@@ -366,6 +447,10 @@ export class DesertParticleSystem {
     const mMat = this.windMotes.material as THREE.PointsMaterial;
     mMat.map?.dispose();
     mMat.dispose();
+
+    scene.remove(this.rainLines);
+    this.rainLines.geometry.dispose();
+    (this.rainLines.material as THREE.LineBasicMaterial).dispose();
   }
 }
 
