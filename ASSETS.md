@@ -55,3 +55,7 @@ All external assets used in **WILD & FAST** are verified open-licensed (CC0 / MI
 | AAA Props — Desert | Realistic Saguaro Cactus (Meshopt + WebP) GLB | `public/assets/props/saguaro_cactus.glb` | Sketchfab | PlantCatalog | CC-BY 4.0 |
 | AAA Props — Rural | Hay Bales (Meshopt + WebP) GLB | `public/assets/props/hay_bales.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
 | AAA Props — Rural | Wooden Farm Fence (Meshopt + WebP) GLB | `public/assets/props/wooden_fence.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
+| AAA Props — Shoreline | Wooden Pier & Dock House (Meshopt + WebP) GLB | `public/assets/props/wooden_pier.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
+| AAA Props — Shoreline | Wooden Rowboat (Meshopt + WebP) GLB | `public/assets/props/wooden_boat.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
+| AAA Props — Shoreline | Fern 02 (Meshopt + WebP) GLB | `public/assets/props/shore_fern.glb` | [Poly Haven](https://polyhaven.com/a/fern_02) | Poly Haven | CC0 1.0 Universal (Public Domain) |
+| AAA Props — Shoreline | Boulder 01 (Meshopt + WebP) GLB | `public/assets/props/shore_boulder.glb` | [Poly Haven](https://polyhaven.com/a/boulder_01) | Poly Haven | CC0 1.0 Universal (Public Domain) |
