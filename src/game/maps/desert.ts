@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createGLTFLoader, loadKTX2Texture } from '../ktx2';
+import { mountInstancedGLBProp } from './glbInstancer';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createRallyRoadTextures } from '../textures';
@@ -428,28 +429,21 @@ function buildDesertScenery(ctx: MapSceneryContext): MapSceneryResult {
     }
   }
 
+  // Realistic instanced Saguaro Cacti (Sketchfab CC-BY 4.0, Meshopt + WebP compressed)
   if (cactusMatrices.length > 0) {
-    const trunkGeo = own(new THREE.CapsuleGeometry(0.32, 3.8, 4, 7));
-    trunkGeo.translate(0, 2.2, 0);
-    const trunkInst = new THREE.InstancedMesh(trunkGeo, cactusMat, cactusMatrices.length);
-    trunkInst.frustumCulled = false;
-    trunkInst.castShadow = true;
-    trunkInst.receiveShadow = true;
-
-    const armGeo = own(new THREE.CapsuleGeometry(0.21, 1.35, 3, 6));
-    armGeo.rotateZ(0.25);
-    armGeo.translate(-0.68, 2.45, 0);
-    const armInst = new THREE.InstancedMesh(armGeo, cactusMat, cactusMatrices.length);
-    armInst.frustumCulled = false;
-    armInst.castShadow = true;
-
-    cactusMatrices.forEach((m, idx) => {
-      trunkInst.setMatrixAt(idx, m);
-      armInst.setMatrixAt(idx, m);
-    });
-    trunkInst.instanceMatrix.needsUpdate = true;
-    armInst.instanceMatrix.needsUpdate = true;
-    group.add(trunkInst, armInst);
+    mountInstancedGLBProp(
+      '/assets/props/saguaro_cactus.glb',
+      group,
+      cactusMatrices,
+      {
+        targetHeight: 5.4,
+        castShadow: true,
+        receiveShadow: true,
+        foliageSssColor: '#84cc16',
+      },
+      () => disposed,
+      own
+    );
   }
 
   const shrubGeo = own(new THREE.IcosahedronGeometry(0.85, 1));
