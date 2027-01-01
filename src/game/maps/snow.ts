@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadKTX2Texture } from '../ktx2';
-import { createVolumetricShaftMaterial, ensureAOChannel } from '../shaders';
+import { createVolumetricShaftMaterial, createWaterCausticsMaterial, ensureAOChannel } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -1096,6 +1096,15 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   lakeFallback.visible = false;
   group.add(lakeFallback);
 
+  // Animated glacial water caustics overlay (1 draw call, zero FPS overhead)
+  const lakeCausticsMat = own(createWaterCausticsMaterial());
+  lakeCausticsMat.uniforms.uColor.value.set('#7dd3fc');
+  const lakeCaustics = new THREE.Mesh(lakeGeo, lakeCausticsMat);
+  lakeCaustics.rotation.x = -Math.PI / 2;
+  lakeCaustics.position.set(lakeX, lakeY + 0.06, lakeZ);
+  lakeCaustics.renderOrder = 2;
+  group.add(lakeCaustics);
+
   let lastLodUpdateSec = -1;
   const PINE_LOD_DIST_SQ = 85 * 85;
   const ROCK_LOD_DIST_SQ = 80 * 80;
@@ -1108,6 +1117,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     },
     updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => {
       shaftMat.uniforms.uTime.value = timeSec;
+      lakeCausticsMat.uniforms.uTime.value = timeSec;
 
       // Partition instanced pines & boulders into LOD0 (near) vs LOD1 (far) every 0.25s
       if (cameraPos && timeSec - lastLodUpdateSec >= 0.25) {
