@@ -61,6 +61,7 @@ function buildCityWetZones(): SurfaceZone[] {
 function createCityTerrainTextures(): {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
 } {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -68,6 +69,12 @@ function createCityTerrainTextures(): {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+
+  const aoC = document.createElement('canvas');
+  aoC.width = size;
+  aoC.height = size;
+  const aoCtx = aoC.getContext('2d')!;
+  const aoImg = aoCtx.createImageData(size, size);
   const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
@@ -91,9 +98,16 @@ function createCityTerrainTextures(): {
       img.data[idx + 1] = Math.max(0, Math.min(255, Math.floor(base * 0.96)));
       img.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(base * 1.18)));
       img.data[idx + 3] = 255;
+
+      const aoVal = isJoint ? 105 : Math.max(135, Math.min(255, Math.floor(210 + (grain - 0.5) * 42)));
+      aoImg.data[idx] = aoVal;
+      aoImg.data[idx + 1] = aoVal;
+      aoImg.data[idx + 2] = aoVal;
+      aoImg.data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
   const normalC = buildNormalMapFromHeight(heights, size, 2.4);
 
   const map = new THREE.CanvasTexture(canvas);
@@ -109,13 +123,20 @@ function createCityTerrainTextures(): {
   normalMap.repeat.set(34, 34);
   normalMap.anisotropy = 4;
 
-  return { map, normalMap };
+  const aoMap = new THREE.CanvasTexture(aoC);
+  aoMap.wrapS = THREE.RepeatWrapping;
+  aoMap.wrapT = THREE.RepeatWrapping;
+  aoMap.repeat.set(34, 34);
+  aoMap.anisotropy = 4;
+
+  return { map, normalMap, aoMap };
 }
 
 function createWetAsphaltRoadTextures(): {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
 } {
   const size = 512;
   const albedoC = document.createElement('canvas');
@@ -128,8 +149,14 @@ function createWetAsphaltRoadTextures(): {
   roughC.height = size;
   const rCtx = roughC.getContext('2d')!;
 
+  const aoC = document.createElement('canvas');
+  aoC.width = size;
+  aoC.height = size;
+  const aoCtx = aoC.getContext('2d')!;
+
   const aImg = aCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
+  const aoImg = aoCtx.createImageData(size, size);
   const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
@@ -167,10 +194,18 @@ function createWetAsphaltRoadTextures(): {
       rImg.data[idx + 1] = roughVal;
       rImg.data[idx + 2] = roughVal;
       rImg.data[idx + 3] = 255;
+
+      const curbShadow = (u < 0.06 || u > 0.94) ? 45 : 0;
+      const aoVal = Math.max(110, Math.min(255, Math.floor(215 - curbShadow + (grain - 0.5) * 34)));
+      aoImg.data[idx] = aoVal;
+      aoImg.data[idx + 1] = aoVal;
+      aoImg.data[idx + 2] = aoVal;
+      aoImg.data[idx + 3] = 255;
     }
   }
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
   const normalC = buildNormalMapFromHeight(heights, size, 2.2);
 
   const map = new THREE.CanvasTexture(albedoC);
@@ -192,7 +227,13 @@ function createWetAsphaltRoadTextures(): {
   roughnessMap.repeat.set(1, 115);
   roughnessMap.anisotropy = 8;
 
-  return { map, normalMap, roughnessMap };
+  const aoMap = new THREE.CanvasTexture(aoC);
+  aoMap.wrapS = THREE.RepeatWrapping;
+  aoMap.wrapT = THREE.RepeatWrapping;
+  aoMap.repeat.set(1, 115);
+  aoMap.anisotropy = 8;
+
+  return { map, normalMap, roughnessMap, aoMap };
 }
 
 export const CITY_MAP_CONFIG: MapConfig = {
@@ -251,11 +292,13 @@ export const CITY_MAP_CONFIG: MapConfig = {
     terrainFriction: 0.95,
     terrainRestitution: 0.04,
     createTerrainMaterial: () => {
-      const { map, normalMap } = createCityTerrainTextures();
+      const { map, normalMap, aoMap } = createCityTerrainTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
         normalMap,
         normalScale: new THREE.Vector2(1.1, 1.1),
+        aoMap,
+        aoMapIntensity: 0.82,
         roughness: 0.48,
         metalness: 0.16,
       });
@@ -264,18 +307,21 @@ export const CITY_MAP_CONFIG: MapConfig = {
         dispose: () => {
           map.dispose();
           normalMap.dispose();
+          aoMap.dispose();
           mat.dispose();
         },
       };
     },
     createRoadMaterial: () => {
-      const { map, normalMap, roughnessMap } = createWetAsphaltRoadTextures();
+      const { map, normalMap, roughnessMap, aoMap } = createWetAsphaltRoadTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
         normalMap,
         normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap,
         roughness: 1.0,
+        aoMap,
+        aoMapIntensity: 0.82,
         metalness: 0.24,
         envMapIntensity: 1.55,
         polygonOffset: true,
@@ -288,6 +334,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
           map.dispose();
           normalMap.dispose();
           roughnessMap.dispose();
+          aoMap.dispose();
           mat.dispose();
         },
       };
