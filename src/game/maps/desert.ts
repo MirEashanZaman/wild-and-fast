@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createGLTFLoader, loadKTX2Texture } from '../ktx2';
-import { mountInstancedGLBProp } from './glbInstancer';
+import { mountInstancedGLBProp, mountWaterShoreline } from './glbInstancer';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createRallyRoadTextures } from '../textures';
@@ -644,6 +644,25 @@ function buildDesertOasis(
   rim.position.set(x, y + 0.05, z);
   rim.receiveShadow = true;
   parent.add(rim);
+
+  mountWaterShoreline(
+    parent,
+    {
+      x,
+      z,
+      waterY: y + 0.1,
+      radius: 14.5,
+      boulderCount: 12,
+      fernCount: 16,
+      includePier: false,
+      includeBoat: false,
+      fernSssColor: '#a3e635',
+      seed: 7741,
+      sampleGroundHeight: () => y,
+    },
+    isDisposed,
+    own
+  );
 
   const palmPositions: THREE.Vector3[] = [];
   const palmTransformsA: THREE.Matrix4[] = [];
