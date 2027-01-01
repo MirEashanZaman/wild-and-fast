@@ -61,6 +61,7 @@ function buildRuralMudZones(): SurfaceZone[] {
 function createFarmlandTerrainTextures(): {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
   aoMap: THREE.CanvasTexture;
 } {
   const size = 512;
@@ -69,6 +70,12 @@ function createFarmlandTerrainTextures(): {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+
+  const roughC = document.createElement('canvas');
+  roughC.width = size;
+  roughC.height = size;
+  const rCtx = roughC.getContext('2d')!;
+  const rImg = rCtx.createImageData(size, size);
 
   const aoC = document.createElement('canvas');
   aoC.width = size;
@@ -110,6 +117,13 @@ function createFarmlandTerrainTextures(): {
       img.data[idx + 2] = Math.min(255, Math.floor(b));
       img.data[idx + 3] = 255;
 
+      // Dry wheat is very matte (~238), dew-damped pasture grass slightly smoother (~190)
+      const roughVal = Math.max(165, Math.min(250, Math.floor((isWheat ? 236 : 196) + (grass - 0.5) * 30)));
+      rImg.data[idx] = roughVal;
+      rImg.data[idx + 1] = roughVal;
+      rImg.data[idx + 2] = roughVal;
+      rImg.data[idx + 3] = 255;
+
       const aoVal = Math.max(125, Math.min(255, Math.floor(195 + (grass - 0.5) * 45 + (stripe - 0.5) * 32)));
       aoImg.data[idx] = aoVal;
       aoImg.data[idx + 1] = aoVal;
@@ -118,6 +132,7 @@ function createFarmlandTerrainTextures(): {
     }
   }
   ctx.putImageData(img, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
   aoCtx.putImageData(aoImg, 0, 0);
   const normalC = buildNormalMapFromHeight(heights, size, 2.8);
 
@@ -134,18 +149,25 @@ function createFarmlandTerrainTextures(): {
   normalMap.repeat.set(28, 28);
   normalMap.anisotropy = 4;
 
+  const roughnessMap = new THREE.CanvasTexture(roughC);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(28, 28);
+  roughnessMap.anisotropy = 4;
+
   const aoMap = new THREE.CanvasTexture(aoC);
   aoMap.wrapS = THREE.RepeatWrapping;
   aoMap.wrapT = THREE.RepeatWrapping;
   aoMap.repeat.set(28, 28);
   aoMap.anisotropy = 4;
 
-  return { map, normalMap, aoMap };
+  return { map, normalMap, roughnessMap, aoMap };
 }
 
 function createDirtRoadTextures(): {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
   aoMap: THREE.CanvasTexture;
 } {
   const size = 512;
@@ -154,6 +176,12 @@ function createDirtRoadTextures(): {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+
+  const roughC = document.createElement('canvas');
+  roughC.width = size;
+  roughC.height = size;
+  const rCtx = roughC.getContext('2d')!;
+  const rImg = rCtx.createImageData(size, size);
 
   const aoC = document.createElement('canvas');
   aoC.width = size;
@@ -197,6 +225,13 @@ function createDirtRoadTextures(): {
       img.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(b)));
       img.data[idx + 3] = Math.floor(softAlpha * 255);
 
+      // Compacted damp wheel ruts are smoother (~155), loose gravel shoulders matte (~238)
+      const roughVal = Math.max(130, Math.min(248, Math.floor(232 - rut * 74 + (pebbles - 0.5) * 26)));
+      rImg.data[idx] = roughVal;
+      rImg.data[idx + 1] = roughVal;
+      rImg.data[idx + 2] = roughVal;
+      rImg.data[idx + 3] = 255;
+
       const aoVal = Math.max(115, Math.min(255, Math.floor(215 - rut * 55 + (pebbles - 0.5) * 34)));
       aoImg.data[idx] = aoVal;
       aoImg.data[idx + 1] = aoVal;
@@ -205,6 +240,7 @@ function createDirtRoadTextures(): {
     }
   }
   ctx.putImageData(img, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
   aoCtx.putImageData(aoImg, 0, 0);
   const normalC = buildNormalMapFromHeight(heights, size, 3.8);
 
@@ -221,13 +257,19 @@ function createDirtRoadTextures(): {
   normalMap.repeat.set(1, 120);
   normalMap.anisotropy = 8;
 
+  const roughnessMap = new THREE.CanvasTexture(roughC);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(1, 120);
+  roughnessMap.anisotropy = 8;
+
   const aoMap = new THREE.CanvasTexture(aoC);
   aoMap.wrapS = THREE.RepeatWrapping;
   aoMap.wrapT = THREE.RepeatWrapping;
   aoMap.repeat.set(1, 120);
   aoMap.anisotropy = 8;
 
-  return { map, normalMap, aoMap };
+  return { map, normalMap, roughnessMap, aoMap };
 }
 
 export const RURAL_MAP_CONFIG: MapConfig = {
@@ -291,14 +333,15 @@ export const RURAL_MAP_CONFIG: MapConfig = {
     terrainFriction: 0.96,
     terrainRestitution: 0.04,
     createTerrainMaterial: () => {
-      const { map, normalMap, aoMap } = createFarmlandTerrainTextures();
+      const { map, normalMap, roughnessMap, aoMap } = createFarmlandTerrainTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
         normalMap,
         normalScale: new THREE.Vector2(1.2, 1.2),
+        roughnessMap,
+        roughness: 1.0,
         aoMap,
         aoMapIntensity: 0.80,
-        roughness: 0.9,
         metalness: 0.02,
       });
       return {
@@ -306,20 +349,22 @@ export const RURAL_MAP_CONFIG: MapConfig = {
         dispose: () => {
           map.dispose();
           normalMap.dispose();
+          roughnessMap.dispose();
           aoMap.dispose();
           mat.dispose();
         },
       };
     },
     createRoadMaterial: () => {
-      const { map, normalMap, aoMap } = createDirtRoadTextures();
+      const { map, normalMap, roughnessMap, aoMap } = createDirtRoadTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
         normalMap,
         normalScale: new THREE.Vector2(1.4, 1.4),
+        roughnessMap,
+        roughness: 1.0,
         aoMap,
         aoMapIntensity: 0.85,
-        roughness: 0.88,
         metalness: 0.02,
         transparent: true,
         depthWrite: false,
@@ -332,6 +377,7 @@ export const RURAL_MAP_CONFIG: MapConfig = {
         dispose: () => {
           map.dispose();
           normalMap.dispose();
+          roughnessMap.dispose();
           aoMap.dispose();
           mat.dispose();
         },
