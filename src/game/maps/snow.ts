@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadKTX2Texture } from '../ktx2';
-import { createVolumetricShaftMaterial, createWaterCausticsMaterial, ensureAOChannel } from '../shaders';
+import { applySubsurfaceScattering, createVolumetricShaftMaterial, createWaterCausticsMaterial, ensureAOChannel } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -746,6 +746,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
       roughness: 0.88,
       metalness: 0.02,
     }));
+    applySubsurfaceScattering(lod1Mat, '#6ee7b7', 0.36, 0.22);
     pineLod1Mesh = new THREE.InstancedMesh(lod1Geo, lod1Mat, pineMatrices.length);
     pineLod1Mesh.castShadow = false;
     pineLod1Mesh.receiveShadow = true;
@@ -760,6 +761,7 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
         targetHeight: 13.5,
         castShadow: true,
         receiveShadow: true,
+        foliageSssColor: '#6ee7b7',
         onMounted: (meshes) => {
           pineLod0Meshes = meshes;
         },
