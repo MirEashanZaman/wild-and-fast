@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { buildNormalMapFromHeight, tileableFBM } from '../textures';
+import { loadKTX2Texture } from '../ktx2';
 import { createVolumetricShaftMaterial, createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
@@ -60,238 +60,111 @@ function buildCityWetZones(): SurfaceZone[] {
   });
 }
 
-function createCityTerrainTextures(): {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-} {
-  const size = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(size, size);
-
-  const roughC = document.createElement('canvas');
-  roughC.width = size;
-  roughC.height = size;
-  const rCtx = roughC.getContext('2d')!;
-  const rImg = rCtx.createImageData(size, size);
-
-  const aoC = document.createElement('canvas');
-  aoC.width = size;
-  aoC.height = size;
-  const aoCtx = aoC.getContext('2d')!;
-  const aoImg = aoCtx.createImageData(size, size);
-  const heights = new Float32Array(size * size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const v = y / size;
-      const macro = tileableFBM(u, v, 4, 4, 809);
-      const grain = tileableFBM(u, v, 28, 3, 941);
-      const damp = tileableFBM(u, v, 7, 3, 617);
-      const isJoint = ((u * 8) % 1) < 0.025 || ((v * 8) % 1) < 0.025;
-      const isPuddle = damp > 0.58;
-      const puddleDark = isPuddle ? 0.72 : 1.0;
-
-      heights[y * size + x] = isJoint ? 0.25 : isPuddle ? 0.48 : 0.52 + (macro - 0.5) * 0.22 + (grain - 0.5) * 0.20;
-
-      let base = (22 + macro * 18 + grain * 12) * puddleDark;
-      if (isJoint) base *= 0.62;
-
-      const idx = (y * size + x) * 4;
-      img.data[idx] = Math.max(0, Math.min(255, Math.floor(base * 0.88)));
-      img.data[idx + 1] = Math.max(0, Math.min(255, Math.floor(base * 0.96)));
-      img.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(base * 1.18)));
-      img.data[idx + 3] = 255;
-
-      // Glossy wet concrete puddles (~28), damp concrete (~145), matte joints (~215)
-      const roughVal = isJoint
-        ? 215
-        : isPuddle
-          ? Math.floor(24 + grain * 24)
-          : Math.floor(135 + grain * 45);
-      rImg.data[idx] = roughVal;
-      rImg.data[idx + 1] = roughVal;
-      rImg.data[idx + 2] = roughVal;
-      rImg.data[idx + 3] = 255;
-
-      const aoVal = isJoint ? 105 : Math.max(135, Math.min(255, Math.floor(210 + (grain - 0.5) * 42)));
-      aoImg.data[idx] = aoVal;
-      aoImg.data[idx + 1] = aoVal;
-      aoImg.data[idx + 2] = aoVal;
-      aoImg.data[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  rCtx.putImageData(rImg, 0, 0);
-  aoCtx.putImageData(aoImg, 0, 0);
-  const normalC = buildNormalMapFromHeight(heights, size, 2.4);
-
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(34, 34);
-  map.anisotropy = 4;
-  map.colorSpace = THREE.SRGBColorSpace;
-
-  const normalMap = new THREE.CanvasTexture(normalC);
-  normalMap.wrapS = THREE.RepeatWrapping;
-  normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(34, 34);
-  normalMap.anisotropy = 4;
-
-  const roughnessMap = new THREE.CanvasTexture(roughC);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(34, 34);
-  roughnessMap.anisotropy = 4;
-
-  const aoMap = new THREE.CanvasTexture(aoC);
-  aoMap.wrapS = THREE.RepeatWrapping;
-  aoMap.wrapT = THREE.RepeatWrapping;
-  aoMap.repeat.set(34, 34);
-  aoMap.anisotropy = 4;
-
-  return { map, normalMap, roughnessMap, aoMap };
-}
-
-function createWetAsphaltRoadTextures(): {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-  emissiveMap: THREE.CanvasTexture;
-} {
-  const size = 512;
-  const albedoC = document.createElement('canvas');
-  albedoC.width = size;
-  albedoC.height = size;
-  const aCtx = albedoC.getContext('2d')!;
-
-  const roughC = document.createElement('canvas');
-  roughC.width = size;
-  roughC.height = size;
-  const rCtx = roughC.getContext('2d')!;
-
-  const aoC = document.createElement('canvas');
-  aoC.width = size;
-  aoC.height = size;
-  const aoCtx = aoC.getContext('2d')!;
-
+/** Lightweight neon lane-marking emissiveMap layered over photoscanned KTX2 asphalt_02 */
+function createCityRoadEmissiveMap(): THREE.CanvasTexture {
+  const size = 256;
   const emC = document.createElement('canvas');
   emC.width = size;
   emC.height = size;
-  const emCtx = emC.getContext('2d')!;
+  const ctx = emC.getContext('2d')!;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, size, size);
 
-  const aImg = aCtx.createImageData(size, size);
-  const rImg = rCtx.createImageData(size, size);
-  const aoImg = aoCtx.createImageData(size, size);
-  const emImg = emCtx.createImageData(size, size);
-  const heights = new Float32Array(size * size);
+  // Outer cyan neon edge lines
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(Math.floor(size * 0.06), 0, Math.max(2, Math.floor(size * 0.025)), size);
+  ctx.fillRect(Math.floor(size * 0.915), 0, Math.max(2, Math.floor(size * 0.025)), size);
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const v = y / size;
-      const grain = tileableFBM(u, v, 24, 3, 511);
-      const puddleNoise = tileableFBM(u, v, 5, 3, 907);
-      const isPuddle = puddleNoise > 0.56;
-      heights[y * size + x] = isPuddle ? 0.45 : 0.5 + (grain - 0.5) * 0.25;
-
-      // Dark wet asphalt base
-      let r = 24 + grain * 14 - (isPuddle ? 8 : 0);
-      let g = 27 + grain * 14 - (isPuddle ? 7 : 0);
-      let b = 34 + grain * 16 - (isPuddle ? 4 : 0);
-
-      // Crisp urban lane markings: solid white outer lines + dashed amber center divider
-      const isOuterLine = (u > 0.06 && u < 0.085) || (u > 0.915 && u < 0.94);
-      const isCenterDash = u > 0.488 && u < 0.512 && ((v * 6) % 1) < 0.52;
-      if (isOuterLine) {
-        r = 215; g = 228; b = 240;
-      } else if (isCenterDash) {
-        r = 245; g = 185; b = 45;
-      }
-
-      const idx = (y * size + x) * 4;
-      aImg.data[idx] = Math.max(0, Math.min(255, Math.floor(r)));
-      aImg.data[idx + 1] = Math.max(0, Math.min(255, Math.floor(g)));
-      aImg.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(b)));
-      aImg.data[idx + 3] = 255;
-
-      // Wet puddles are glossy (low roughness ~28), damp asphalt ~105
-      const roughVal = isPuddle ? Math.floor(24 + grain * 22) : Math.floor(105 + grain * 42);
-      rImg.data[idx] = roughVal;
-      rImg.data[idx + 1] = roughVal;
-      rImg.data[idx + 2] = roughVal;
-      rImg.data[idx + 3] = 255;
-
-      const curbShadow = (u < 0.06 || u > 0.94) ? 45 : 0;
-      const aoVal = Math.max(110, Math.min(255, Math.floor(215 - curbShadow + (grain - 0.5) * 34)));
-      aoImg.data[idx] = aoVal;
-      aoImg.data[idx + 1] = aoVal;
-      aoImg.data[idx + 2] = aoVal;
-      aoImg.data[idx + 3] = 255;
-
-      // Dedicated Emissive Map: subtle neon-cyan road edge strips + glowing amber center lane markers
-      if (isOuterLine) {
-        emImg.data[idx] = 56;
-        emImg.data[idx + 1] = 189;
-        emImg.data[idx + 2] = 248;
-      } else if (isCenterDash) {
-        emImg.data[idx] = 251;
-        emImg.data[idx + 1] = 191;
-        emImg.data[idx + 2] = 36;
-      } else {
-        emImg.data[idx] = 0;
-        emImg.data[idx + 1] = 0;
-        emImg.data[idx + 2] = 0;
-      }
-      emImg.data[idx + 3] = 255;
-    }
+  // Dashed amber center divider
+  ctx.fillStyle = '#fbbf24';
+  const dashCount = 6;
+  for (let i = 0; i < dashCount; i++) {
+    const y0 = Math.floor((i / dashCount) * size);
+    const h = Math.floor((0.52 / dashCount) * size);
+    ctx.fillRect(Math.floor(size * 0.488), y0, Math.max(2, Math.floor(size * 0.024)), h);
   }
-  aCtx.putImageData(aImg, 0, 0);
-  rCtx.putImageData(rImg, 0, 0);
-  aoCtx.putImageData(aoImg, 0, 0);
-  emCtx.putImageData(emImg, 0, 0);
-  const normalC = buildNormalMapFromHeight(heights, size, 2.2);
 
-  const map = new THREE.CanvasTexture(albedoC);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(1, 115);
-  map.anisotropy = 8;
-  map.colorSpace = THREE.SRGBColorSpace;
+  const tex = new THREE.CanvasTexture(emC);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 115);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
 
-  const normalMap = new THREE.CanvasTexture(normalC);
-  normalMap.wrapS = THREE.RepeatWrapping;
-  normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(1, 115);
-  normalMap.anisotropy = 8;
+function createPhotoscannedCityTerrainMaterial(): {
+  material: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#52627a',
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughness: 0.78,
+    aoMapIntensity: 0.85,
+    metalness: 0.16,
+  });
+  const opts = { repeatX: 48, repeatY: 48, anisotropy: 4 };
+  const hDiff = loadKTX2Texture('/assets/textures/city/concrete_floor_02_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
+  const hNor = loadKTX2Texture('/assets/textures/city/concrete_floor_02_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
+  const hRough = loadKTX2Texture('/assets/textures/city/concrete_floor_02_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
+  const hAo = loadKTX2Texture('/assets/textures/city/concrete_floor_02_ao_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.aoMap = t; mat.needsUpdate = true; });
+  mat.map = hDiff.placeholder;
+  mat.normalMap = hNor.placeholder;
+  mat.roughnessMap = hRough.placeholder;
+  mat.aoMap = hAo.placeholder;
+  return {
+    material: mat,
+    dispose: () => {
+      hDiff.dispose();
+      hNor.dispose();
+      hRough.dispose();
+      hAo.dispose();
+      mat.dispose();
+    },
+  };
+}
 
-  const roughnessMap = new THREE.CanvasTexture(roughC);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(1, 115);
-  roughnessMap.anisotropy = 8;
-
-  const aoMap = new THREE.CanvasTexture(aoC);
-  aoMap.wrapS = THREE.RepeatWrapping;
-  aoMap.wrapT = THREE.RepeatWrapping;
-  aoMap.repeat.set(1, 115);
-  aoMap.anisotropy = 8;
-
-  const emissiveMap = new THREE.CanvasTexture(emC);
-  emissiveMap.wrapS = THREE.RepeatWrapping;
-  emissiveMap.wrapT = THREE.RepeatWrapping;
-  emissiveMap.repeat.set(1, 115);
-  emissiveMap.anisotropy = 8;
-  emissiveMap.colorSpace = THREE.SRGBColorSpace;
-
-  return { map, normalMap, roughnessMap, aoMap, emissiveMap };
+function createPhotoscannedCityRoadMaterial(): {
+  material: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const emissiveMap = createCityRoadEmissiveMap();
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#6b788c',
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughness: 0.56,
+    aoMapIntensity: 0.85,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap,
+    emissiveIntensity: 1.35,
+    metalness: 0.24,
+    envMapIntensity: 1.55,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const opts = { repeatX: 2, repeatY: 115, anisotropy: 8 };
+  const hDiff = loadKTX2Texture('/assets/textures/city/asphalt_02_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
+  const hNor = loadKTX2Texture('/assets/textures/city/asphalt_02_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
+  const hRough = loadKTX2Texture('/assets/textures/city/asphalt_02_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
+  const hAo = loadKTX2Texture('/assets/textures/city/asphalt_02_ao_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.aoMap = t; mat.needsUpdate = true; });
+  mat.map = hDiff.placeholder;
+  mat.normalMap = hNor.placeholder;
+  mat.roughnessMap = hRough.placeholder;
+  mat.aoMap = hAo.placeholder;
+  return {
+    material: mat,
+    dispose: () => {
+      emissiveMap.dispose();
+      hDiff.dispose();
+      hNor.dispose();
+      hRough.dispose();
+      hAo.dispose();
+      mat.dispose();
+    },
+  };
 }
 
 export const CITY_MAP_CONFIG: MapConfig = {
@@ -351,60 +224,8 @@ export const CITY_MAP_CONFIG: MapConfig = {
   ground: {
     terrainFriction: 0.95,
     terrainRestitution: 0.04,
-    createTerrainMaterial: () => {
-      const { map, normalMap, roughnessMap, aoMap } = createCityTerrainTextures();
-      const mat = new THREE.MeshStandardMaterial({
-        map,
-        normalMap,
-        normalScale: new THREE.Vector2(1.1, 1.1),
-        roughnessMap,
-        roughness: 1.0,
-        aoMap,
-        aoMapIntensity: 0.82,
-        metalness: 0.16,
-      });
-      return {
-        material: mat,
-        dispose: () => {
-          map.dispose();
-          normalMap.dispose();
-          roughnessMap.dispose();
-          aoMap.dispose();
-          mat.dispose();
-        },
-      };
-    },
-    createRoadMaterial: () => {
-      const { map, normalMap, roughnessMap, aoMap, emissiveMap } = createWetAsphaltRoadTextures();
-      const mat = new THREE.MeshStandardMaterial({
-        map,
-        normalMap,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughnessMap,
-        roughness: 1.0,
-        aoMap,
-        aoMapIntensity: 0.82,
-        emissive: new THREE.Color('#ffffff'),
-        emissiveMap,
-        emissiveIntensity: 1.25,
-        metalness: 0.24,
-        envMapIntensity: 1.55,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      });
-      return {
-        material: mat,
-        dispose: () => {
-          map.dispose();
-          normalMap.dispose();
-          roughnessMap.dispose();
-          aoMap.dispose();
-          emissiveMap.dispose();
-          mat.dispose();
-        },
-      };
-    },
+    createTerrainMaterial: createPhotoscannedCityTerrainMaterial,
+    createRoadMaterial: createPhotoscannedCityRoadMaterial,
     tireTrackColor: '#090d16',
   },
   scenery: {
