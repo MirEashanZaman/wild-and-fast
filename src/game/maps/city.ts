@@ -58,6 +58,44 @@ function buildCityWetZones(): SurfaceZone[] {
   });
 }
 
+function createCityTerrainTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const macro = tileableFBM(u, v, 4, 4, 809);
+      const grain = tileableFBM(u, v, 28, 3, 941);
+      const damp = tileableFBM(u, v, 7, 3, 617);
+      const isJoint = ((u * 8) % 1) < 0.025 || ((v * 8) % 1) < 0.025;
+      const puddleDark = damp > 0.58 ? 0.72 : 1.0;
+
+      let base = (22 + macro * 18 + grain * 12) * puddleDark;
+      if (isJoint) base *= 0.62;
+
+      const idx = (y * size + x) * 4;
+      img.data[idx] = Math.max(0, Math.min(255, Math.floor(base * 0.88)));
+      img.data[idx + 1] = Math.max(0, Math.min(255, Math.floor(base * 0.96)));
+      img.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(base * 1.18)));
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(34, 34);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createWetAsphaltRoadTextures(): {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
@@ -197,12 +235,19 @@ export const CITY_MAP_CONFIG: MapConfig = {
     terrainFriction: 0.95,
     terrainRestitution: 0.04,
     createTerrainMaterial: () => {
+      const map = createCityTerrainTexture();
       const mat = new THREE.MeshStandardMaterial({
-        color: '#111827',
-        roughness: 0.42,
-        metalness: 0.18,
+        map,
+        roughness: 0.48,
+        metalness: 0.16,
       });
-      return { material: mat, dispose: () => mat.dispose() };
+      return {
+        material: mat,
+        dispose: () => {
+          map.dispose();
+          mat.dispose();
+        },
+      };
     },
     createRoadMaterial: () => {
       const { map, normalMap, roughnessMap } = createWetAsphaltRoadTextures();
