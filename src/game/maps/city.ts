@@ -367,7 +367,6 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   // 2. Concrete Jersey Barriers + Glowing Streetlamps & Neon Roadside Ribbons (strictly outside offTrackRadius!)
   const barrierMats: THREE.Matrix4[] = [];
   const poleMats: THREE.Matrix4[] = [];
-  const lampHeadMats: THREE.Matrix4[] = [];
 
   const pushBarrierClear = (x: number, z: number, halfW: number) => {
     let cx = x;
@@ -400,18 +399,12 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       const side = i % 4 === 0 ? 1 : -1;
       const lp = pt.clone().addScaledVector(right, side * (lim.rockClearanceRadius + 1.3));
       const ly = sampleGroundHeight(lp.x, lp.z);
-      dummy.position.set(lp.x, ly + 4.8, lp.z);
+      dummy.position.set(lp.x, ly - 0.05, lp.z);
       dummy.quaternion.copy(q);
-      dummy.scale.set(0.24, 9.6, 0.24);
+      dummy.scale.setScalar(1.0);
       dummy.updateMatrix();
       poleMats.push(dummy.matrix.clone());
-      ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.32, 'barrier');
-
-      const headPos = lp.clone().addScaledVector(right, -side * 1.4);
-      dummy.position.set(headPos.x, ly + 9.4, headPos.z);
-      dummy.scale.set(2.8, 0.28, 0.42);
-      dummy.updateMatrix();
-      lampHeadMats.push(dummy.matrix.clone());
+      ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.36, 'barrier');
 
       // Roadside vertical neon light bar
       dummy.position.set(lp.x, ly + 5.2, lp.z);
@@ -427,18 +420,20 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const crossY = new THREE.Vector3().crossVectors(tan, tanNext).y;
     if (Math.abs(crossY) >= 0.085) {
       const outsideSign = crossY > 0 ? 1 : -1;
-      const halfW = 0.55;
+      const halfW = 0.58;
       const raw = pt.clone().addScaledVector(right, outsideSign * (lim.rockClearanceRadius + halfW + 0.45));
       const safe = pushBarrierClear(raw.x, raw.z, halfW);
       const by = sampleGroundHeight(safe.x, safe.z);
+      // concrete_barrier.glb long axis is X, so rotate +90deg to run parallel to the road
+      const barQ = new THREE.Quaternion().setFromAxisAngle(up, yaw + Math.PI / 2);
       barrierMats.push(
         new THREE.Matrix4().compose(
-          new THREE.Vector3(safe.x, by + 0.65, safe.z),
-          q,
-          new THREE.Vector3(1.1, 1.3, 5.2)
+          new THREE.Vector3(safe.x, by - 0.05, safe.z),
+          barQ,
+          new THREE.Vector3(1.55, 1.0, 1.15)
         )
       );
-      addBoxCollider(safe.x, by + 0.65, safe.z, halfW, 0.65, 2.6, yaw, 'barrier');
+      addBoxCollider(safe.x, by + 0.65, safe.z, halfW, 0.68, 2.0, yaw, 'barrier');
     }
   }
 
@@ -463,30 +458,36 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
   }
+  // Realistic instanced Cast-Iron Street Lamps (Poly Haven CC0, Meshopt + WebP)
   if (poleMats.length > 0) {
-    const poleMat = own(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.4, metalness: 0.7 }));
-    const pInst = new THREE.InstancedMesh(unitBox, poleMat, poleMats.length);
-    pInst.frustumCulled = false;
-    poleMats.forEach((m, idx) => pInst.setMatrixAt(idx, m));
-    pInst.instanceMatrix.needsUpdate = true;
-    group.add(pInst);
-
-    const lampMat = own(new THREE.MeshBasicMaterial({ color: new THREE.Color('#fef08a').multiplyScalar(1.9) }));
-    const lInst = new THREE.InstancedMesh(unitBox, lampMat, lampHeadMats.length);
-    lInst.frustumCulled = false;
-    lampHeadMats.forEach((m, idx) => lInst.setMatrixAt(idx, m));
-    lInst.instanceMatrix.needsUpdate = true;
-    group.add(lInst);
+    mountInstancedGLBProp(
+      '/assets/props/street_lamp.glb',
+      group,
+      poleMats,
+      {
+        targetHeight: 8.8,
+        castShadow: false,
+        receiveShadow: true,
+        emissiveBoost: 1.8,
+      },
+      () => disposed,
+      own
+    );
   }
+  // Realistic instanced Concrete Road Barriers (Poly Haven CC0, Meshopt + WebP)
   if (barrierMats.length > 0) {
-    const barMat = own(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.72, metalness: 0.15 }));
-    const barInst = new THREE.InstancedMesh(unitBox, barMat, barrierMats.length);
-    barInst.frustumCulled = false;
-    barInst.castShadow = true;
-    barInst.receiveShadow = true;
-    barrierMats.forEach((m, idx) => barInst.setMatrixAt(idx, m));
-    barInst.instanceMatrix.needsUpdate = true;
-    group.add(barInst);
+    mountInstancedGLBProp(
+      '/assets/props/concrete_barrier.glb',
+      group,
+      barrierMats,
+      {
+        targetHeight: 1.35,
+        castShadow: true,
+        receiveShadow: true,
+      },
+      () => disposed,
+      own
+    );
   }
 
   // 4. Planar Reflection: Neon Harbor Mirror Basin in the central plaza (auto-disabled on Low for 60 FPS)
