@@ -8,6 +8,7 @@ import { initJolt, JoltPhysicsWorld } from './physics';
 import { createAlpineSkyDome, createDesertSkyDome } from './textures';
 import { disposeKTX2Loader, initKTX2Loader } from './ktx2';
 import {
+  createCelestialBody,
   createColorGradePass,
   createDesertHDRIEnvironment,
   createMotionBlurPass,
@@ -109,6 +110,7 @@ export class DesertRacingEngine {
   private colorGradePass!: ShaderPass;
   private disposeHDRI: (() => void) | null = null;
   private fallbackSkyDome: THREE.Mesh | null = null;
+  private celestialMesh: THREE.Mesh | null = null;
   private sunDirection = DESERT_SUN_DIR.clone();
   private quality: QualityPreset = loadSavedQuality();
   private motionBlurEnabled: boolean = loadSavedMotionBlur();
@@ -357,6 +359,12 @@ export class DesertRacingEngine {
       (this.fallbackSkyDome.material as THREE.Material).dispose();
       this.fallbackSkyDome = null;
     }
+    if (this.celestialMesh) {
+      this.scene.remove(this.celestialMesh);
+      this.celestialMesh.geometry.dispose();
+      (this.celestialMesh.material as THREE.Material).dispose();
+      this.celestialMesh = null;
+    }
     this.disposeHDRI?.();
     this.disposeHDRI = null;
     this.scene.background = null;
@@ -365,6 +373,12 @@ export class DesertRacingEngine {
     this.scene.fog = new THREE.FogExp2(mapCfg.sky.fogColor, mapCfg.sky.fogDensity);
     this.fallbackSkyDome = mapCfg.id === 'snow' ? createAlpineSkyDome() : createDesertSkyDome();
     this.scene.add(this.fallbackSkyDome);
+
+    // Realistic HDR Sun (Desert / Snow / Rural) or Full Moon (City) positioned along sunDirection
+    const isNightMap = mapCfg.id === 'city';
+    const celestialColor = isNightMap ? '#93c5fd' : mapCfg.lighting.sunColor;
+    this.celestialMesh = createCelestialBody(isNightMap, celestialColor);
+    this.scene.add(this.celestialMesh);
 
     const fallbackHdri = createDesertHDRIEnvironment(this.renderer);
     this.scene.environment = fallbackHdri.envMap;
@@ -1076,6 +1090,12 @@ export class DesertRacingEngine {
 
     // Update Camera
     this.updateCamera(dt, playerPos);
+
+    // Keep HDR Sun / Moon locked at sky infinity along sunDirection
+    if (this.celestialMesh) {
+      this.celestialMesh.position.copy(this.camera.position).addScaledVector(this.sunDirection, 820);
+      this.celestialMesh.lookAt(this.camera.position);
+    }
 
     // Project rear exhaust position & sun direction to screen UV for heat distortion + volumetric Mie fog
     if (this.colorGradePass && this.colorGradePass.enabled) {
