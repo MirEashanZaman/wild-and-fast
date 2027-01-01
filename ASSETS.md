@@ -50,3 +50,8 @@ All external assets used in **WILD & FAST** are verified open-licensed (CC0 / MI
 | PBR Textures — City | Concrete Floor 02 (1K KTX2 Diffuse, Normal, Roughness, AO) | `public/assets/textures/city/concrete_floor_02_{diff,nor,rough,ao}_1k.ktx2` | [Poly Haven](https://polyhaven.com/a/concrete_floor_02) | Rob Tuytel | CC0 1.0 Universal (Public Domain) |
 | PBR Textures — Rural | Aerial Grass Rock (1K KTX2 Diffuse, Normal, Roughness, AO) | `public/assets/textures/rural/aerial_grass_rock_{diff,nor,rough,ao}_1k.ktx2` | [Poly Haven](https://polyhaven.com/a/aerial_grass_rock) | Rob Tuytel | CC0 1.0 Universal (Public Domain) |
 | PBR Textures — Rural | Gravel Road (1K KTX2 Diffuse, Normal, Roughness, AO) | `public/assets/textures/rural/gravel_road_{diff,nor,rough,ao}_1k.ktx2` | [Poly Haven](https://polyhaven.com/a/gravel_road) | Rob Tuytel | CC0 1.0 Universal (Public Domain) |
+| AAA Props — City | Concrete Road Barrier (Meshopt + WebP) GLB | `public/assets/props/concrete_barrier.glb` | [Poly Haven](https://polyhaven.com/a/concrete_road_barrier) | Poly Haven | CC0 1.0 Universal (Public Domain) |
+| AAA Props — City | Street Lamp 01 (Meshopt + WebP) GLB | `public/assets/props/street_lamp.glb` | [Poly Haven](https://polyhaven.com/a/street_lamp_01) | Poly Haven | CC0 1.0 Universal (Public Domain) |
+| AAA Props — Desert | Realistic Saguaro Cactus (Meshopt + WebP) GLB | `public/assets/props/saguaro_cactus.glb` | Sketchfab | PlantCatalog | CC-BY 4.0 |
+| AAA Props — Rural | Hay Bales (Meshopt + WebP) GLB | `public/assets/props/hay_bales.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
+| AAA Props — Rural | Wooden Farm Fence (Meshopt + WebP) GLB | `public/assets/props/wooden_fence.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
