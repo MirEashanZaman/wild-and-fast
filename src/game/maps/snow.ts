@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadKTX2Texture } from '../ktx2';
 import { createVolumetricShaftMaterial, ensureAOChannel } from '../shaders';
@@ -1065,12 +1066,46 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     lightShafts.push(shaft);
   }
 
+  // 8. Planar Reflection: Frozen Glacial Mirror Lake in the open south valley (auto-disabled on Low for 60 FPS)
+  const lakeX = -70;
+  const lakeZ = 105;
+  const lakeY = sampleGroundHeight(lakeX, lakeZ) + 0.35;
+  const lakeGeo = own(new THREE.CircleGeometry(22, 32));
+  const lakeReflector = new Reflector(lakeGeo, {
+    clipBias: 0.003,
+    textureWidth: 256,
+    textureHeight: 256,
+    color: 0xa8d8f0,
+  });
+  lakeReflector.rotation.x = -Math.PI / 2;
+  lakeReflector.position.set(lakeX, lakeY, lakeZ);
+  group.add(lakeReflector);
+  localDisposables.push({ dispose: () => lakeReflector.dispose() });
+
+  const lakeFallbackMat = own(new THREE.MeshPhysicalMaterial({
+    color: '#93c5fd',
+    roughness: 0.08,
+    metalness: 0.15,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.82,
+  }));
+  const lakeFallback = new THREE.Mesh(lakeGeo, lakeFallbackMat);
+  lakeFallback.rotation.x = -Math.PI / 2;
+  lakeFallback.position.set(lakeX, lakeY, lakeZ);
+  lakeFallback.visible = false;
+  group.add(lakeFallback);
+
   let lastLodUpdateSec = -1;
   const PINE_LOD_DIST_SQ = 85 * 85;
   const ROCK_LOD_DIST_SQ = 80 * 80;
 
   return {
     lightShafts,
+    setPlanarReflectionsEnabled: (enabled: boolean) => {
+      lakeReflector.visible = enabled;
+      lakeFallback.visible = !enabled;
+    },
     updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => {
       shaftMat.uniforms.uTime.value = timeSec;
 
