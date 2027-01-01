@@ -251,6 +251,102 @@ export const CITY_MAP_CONFIG: MapConfig = {
   },
 };
 
+/**
+ * High-detail PBR Architectural Glass & Steel Skyscraper Curtain-Wall Textures:
+ * - Dark anodized aluminum mullions + brushed concrete floor spandrels
+ * - Glossy reflective architectural glass panes (low roughness ~0.12) reflecting the night HDRI
+ * - Realistic warm/cool interior office & apartment lit window emissiveMap
+ */
+function createGlassTowerTextures(seedOffset: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const cols = 8;
+  const rows = 16;
+  const cellW = size / cols;
+  const cellH = size / rows;
+
+  const colC = document.createElement('canvas');
+  colC.width = size;
+  colC.height = size;
+  const ctx = colC.getContext('2d')!;
+
+  const rC = document.createElement('canvas');
+  rC.width = size;
+  rC.height = size;
+  const rCtx = rC.getContext('2d')!;
+
+  const emC = document.createElement('canvas');
+  emC.width = size;
+  emC.height = size;
+  const emCtx = emC.getContext('2d')!;
+
+  // Dark brushed concrete & anodized steel frame base
+  ctx.fillStyle = '#18202c';
+  ctx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#c8c8c8'; // matte concrete mullions
+  rCtx.fillRect(0, 0, size, size);
+  emCtx.fillStyle = '#000000';
+  emCtx.fillRect(0, 0, size, size);
+
+  const rand = mulberry32(4099 + seedOffset * 131);
+
+  for (let r = 0; r < rows; r++) {
+    const floorLitProb = 0.22 + rand() * 0.42;
+    for (let c = 0; c < cols; c++) {
+      const px = c * cellW + 5;
+      const py = r * cellH + 5;
+      const pw = cellW - 10;
+      const ph = cellH - 10;
+
+      // Reflective dark architectural glass pane
+      ctx.fillStyle = '#0d1522';
+      ctx.fillRect(px, py, pw, ph);
+      rCtx.fillStyle = '#1f1f1f'; // glossy mirror-like glass
+      rCtx.fillRect(px, py, pw, ph);
+
+      // Realistic lit interior windows (warm tungsten office, cool daylight monitor, soft amber)
+      if (rand() < floorLitProb) {
+        const tone = rand();
+        let hex = '#f5d08a'; // warm interior
+        if (tone < 0.28) hex = '#bae6fd'; // cool office fluorescent
+        else if (tone < 0.48) hex = '#fde68a'; // soft apartment lamp
+        else if (tone > 0.92) hex = '#93c5fd'; // subtle harbor blue office
+
+        // Vertical interior blinds/depth gradient so windows look 3D, not flat solid squares
+        const grad = emCtx.createLinearGradient(px, py, px, py + ph);
+        grad.addColorStop(0, hex);
+        grad.addColorStop(0.65, hex);
+        grad.addColorStop(1, '#1e293b');
+        emCtx.fillStyle = grad;
+        emCtx.fillRect(px + 1, py + 1, pw - 2, ph - 2);
+
+        // Subtle interior ceiling/desk sill silhouette
+        emCtx.fillStyle = 'rgba(10, 14, 22, 0.42)';
+        emCtx.fillRect(px + 1, py + Math.floor(ph * 0.68), pw - 2, Math.floor(ph * 0.32));
+      }
+    }
+  }
+
+  const setup = (c: HTMLCanvasElement, isColor: boolean) => {
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    return t;
+  };
+
+  return {
+    map: setup(colC, true),
+    roughnessMap: setup(rC, false),
+    emissiveMap: setup(emC, true),
+  };
+}
+
 function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   const {
     group,
@@ -279,89 +375,187 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   const [centerX, centerZ] = terrainCenter;
   const dummy = new THREE.Object3D();
 
-  // 1. Realistic Instanced Asian Night City Buildings (Sketchfab CC-BY 4.0) + Glowing Neon Trims!
+  // 1. Realistic PBR Glass & Steel Roadside Skyscrapers (strict 4-corner road clearance check!)
   const seededRand = mulberry32(2077);
-  const minBuildingCorridor =
-    roadHalfWidth + maxShoulder + limitsConfig.rockClearanceBufferMeters + 5.5;
+  const unitBox = own(new THREE.BoxGeometry(1, 1, 1));
 
-  const buildingClusterMats: THREE.Matrix4[] = [];
+  // Verify center AND all 4 rotated footprint corners stay strictly clear of road + shoulder + margin
+  const isFootprintClear = (bx: number, bz: number, halfW: number, halfD: number, yaw: number, extraMargin: number) => {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const pts: [number, number][] = [
+      [bx, bz],
+      [bx + halfW * cosY - halfD * sinY, bz + halfW * sinY + halfD * cosY],
+      [bx - halfW * cosY - halfD * sinY, bz - halfW * sinY + halfD * cosY],
+      [bx + halfW * cosY + halfD * sinY, bz + halfW * sinY - halfD * cosY],
+      [bx - halfW * cosY + halfD * sinY, bz - halfW * sinY - halfD * cosY],
+    ];
+    for (const [px, pz] of pts) {
+      const { sample, dist } = getClosestSample(px, pz);
+      if (dist < sample.limits.rockClearanceRadius + extraMargin) return false;
+    }
+    return true;
+  };
+
+  const towerMatsA: THREE.Matrix4[] = [];
+  const towerMatsB: THREE.Matrix4[] = [];
+  const rooftopMats: THREE.Matrix4[] = [];
+  const steelGantryMats: THREE.Matrix4[] = [];
   const cyanNeonMats: THREE.Matrix4[] = [];
   const magentaNeonMats: THREE.Matrix4[] = [];
-  const purpleNeonMats: THREE.Matrix4[] = [];
 
-  for (let i = 0; i < 65; i++) {
-    if (buildingClusterMats.length >= 26) break;
+  for (let i = 0; i < 160; i++) {
+    if (towerMatsA.length + towerMatsB.length >= 44) break;
     const bx = centerX + (seededRand() - 0.5) * 520;
     const bz = centerZ + (seededRand() - 0.5) * 480;
-    const scale = 0.72 + seededRand() * 0.65;
-    const halfFoot = 15 * scale;
-    const { dist } = getClosestSample(bx, bz);
-    if (dist < minBuildingCorridor + halfFoot) continue;
+    const w = 14 + seededRand() * 14;
+    const d = 14 + seededRand() * 14;
+    const h = 24 + seededRand() * 52;
+    const yaw = Math.floor(seededRand() * 4) * (Math.PI / 2);
+
+    if (!isFootprintClear(bx, bz, w * 0.5, d * 0.5, yaw, 7.5)) continue;
 
     const by = sampleGroundHeight(bx, bz);
-    const yaw = Math.floor(seededRand() * 4) * (Math.PI / 2);
-    dummy.position.set(bx, by - 0.3, bz);
+    dummy.position.set(bx, by + h * 0.5 - 0.2, bz);
     dummy.rotation.set(0, yaw, 0);
-    dummy.scale.setScalar(scale);
+    dummy.scale.set(w, h, d);
     dummy.updateMatrix();
-    buildingClusterMats.push(dummy.matrix.clone());
+    if (i % 2 === 0) towerMatsA.push(dummy.matrix.clone());
+    else towerMatsB.push(dummy.matrix.clone());
 
-    addBoxCollider(bx, by + 20 * scale, bz, halfFoot * 0.75, 20 * scale, halfFoot * 0.75, yaw, 'building');
+    // Architectural rooftop mechanical penthouse / parapet trim
+    dummy.position.set(bx, by + h + 1.1, bz);
+    dummy.scale.set(w * 0.62, 2.4, d * 0.62);
+    dummy.updateMatrix();
+    rooftopMats.push(dummy.matrix.clone());
+
+    // Subtle thin architectural LED crown accent along tall towers
+    if (h > 42) {
+      dummy.position.set(bx, by + h - 0.35, bz);
+      dummy.scale.set(w + 0.25, 0.22, d + 0.25);
+      dummy.updateMatrix();
+      if (i % 3 === 0) cyanNeonMats.push(dummy.matrix.clone());
+      else if (i % 3 === 1) magentaNeonMats.push(dummy.matrix.clone());
+    }
+
+    addBoxCollider(bx, by + h * 0.5, bz, w * 0.5, h * 0.5, d * 0.5, yaw, 'building');
   }
 
-  mountInstancedGLBProp(
-    '/assets/props/city_buildings.glb',
-    group,
-    buildingClusterMats,
-    {
-      targetHeight: 54,
-      castShadow: false,
-      receiveShadow: true,
-      emissiveBoost: 1.65,
-      filterMesh: (m) => !/flare/i.test(m.name),
-    },
-    () => disposed,
-    own
-  );
+  // Mount two PBR architectural glass tower styles (2 draw calls total, glossy night HDRI reflections!)
+  const mountGlassTowers = (mats: THREE.Matrix4[], seed: number, tint: string) => {
+    if (mats.length === 0) return;
+    const tex = createGlassTowerTextures(seed);
+    own(tex.map);
+    own(tex.roughnessMap);
+    own(tex.emissiveMap);
+    const mat = own(new THREE.MeshStandardMaterial({
+      color: tint,
+      map: tex.map,
+      roughnessMap: tex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.72,
+      envMapIntensity: 1.75,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: tex.emissiveMap,
+      emissiveIntensity: 1.15,
+    }));
+    const inst = new THREE.InstancedMesh(unitBox, mat, mats.length);
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    mats.forEach((m, idx) => inst.setMatrixAt(idx, m));
+    inst.instanceMatrix.needsUpdate = true;
+    group.add(inst);
+  };
+  mountGlassTowers(towerMatsA, 1, '#94a3b8');
+  mountGlassTowers(towerMatsB, 2, '#64748b');
 
-  // AAA Overhead Glowing Neon Highway Archways spanning the wet night boulevard
+  if (rooftopMats.length > 0) {
+    const roofMat = own(new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.65,
+      metalness: 0.45,
+    }));
+    const rInst = new THREE.InstancedMesh(unitBox, roofMat, rooftopMats.length);
+    rInst.frustumCulled = false;
+    rooftopMats.forEach((m, idx) => rInst.setMatrixAt(idx, m));
+    rInst.instanceMatrix.needsUpdate = true;
+    group.add(rInst);
+  }
+
+  // Distant Outer Harbor Skyline Ring (city_buildings.glb is 188m wide — keep strictly >=165m outside track!)
+  const skylineRingMats: THREE.Matrix4[] = [];
+  const ringCount = 8;
+  for (let i = 0; i < ringCount; i++) {
+    const angle = (i / ringCount) * Math.PI * 2;
+    const rx = centerX + Math.cos(angle) * 355;
+    const rz = centerZ + Math.sin(angle) * 355;
+    const { dist } = getClosestSample(rx, rz);
+    if (dist < 135) continue;
+    dummy.position.set(rx, -1.0, rz);
+    dummy.rotation.set(0, -angle + Math.PI / 2, 0);
+    dummy.scale.setScalar(1.1);
+    dummy.updateMatrix();
+    skylineRingMats.push(dummy.matrix.clone());
+  }
+  if (skylineRingMats.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/city_buildings.glb',
+      group,
+      skylineRingMats,
+      {
+        targetHeight: 62,
+        castShadow: false,
+        receiveShadow: false,
+        emissiveBoost: 1.35,
+        filterMesh: (m) => !/flare/i.test(m.name),
+      },
+      () => disposed,
+      own
+    );
+  }
+
+  // Sleek Dark-Steel Expressway Highway Gantries with Thin Recessed LED Accent Strips
   for (const archT of [0.14, 0.36, 0.62, 0.86]) {
     const pt = curve.getPointAt(archT);
     const tan = curve.getTangentAt(archT).normalize();
     const right = new THREE.Vector3().crossVectors(tan, up).normalize();
     const lim = getTrackLimitsAt(archT);
-    const archHalf = lim.offTrackRadius + 1.8;
+    const archHalf = lim.offTrackRadius + 2.0;
     const yaw = Math.atan2(tan.x, tan.z);
     const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
 
-    // Overhead glowing neon crossbar + twin vertical neon pylons
-    dummy.position.set(pt.x, pt.y + 8.6, pt.z);
+    // Brushed dark-steel structural overhead beam + twin steel support columns
+    dummy.position.set(pt.x, pt.y + 8.8, pt.z);
     dummy.quaternion.copy(q);
-    dummy.scale.set(archHalf * 2 + 1.2, 0.42, 0.42);
+    dummy.scale.set(archHalf * 2 + 1.4, 0.68, 0.65);
+    dummy.updateMatrix();
+    steelGantryMats.push(dummy.matrix.clone());
+
+    // Thin razor-sharp recessed LED strip underneath the steel beam
+    dummy.position.set(pt.x, pt.y + 8.4, pt.z);
+    dummy.quaternion.copy(q);
+    dummy.scale.set(archHalf * 2 + 0.6, 0.14, 0.16);
     dummy.updateMatrix();
     if (archT < 0.5) cyanNeonMats.push(dummy.matrix.clone());
     else magentaNeonMats.push(dummy.matrix.clone());
 
     for (const side of [-1, 1]) {
       const pp = pt.clone().addScaledVector(right, side * archHalf);
-      dummy.position.set(pp.x, pt.y + 4.3, pp.z);
+      dummy.position.set(pp.x, pt.y + 4.4, pp.z);
       dummy.quaternion.copy(q);
-      dummy.scale.set(0.38, 8.6, 0.38);
+      dummy.scale.set(0.52, 8.8, 0.52);
       dummy.updateMatrix();
-      purpleNeonMats.push(dummy.matrix.clone());
-      addBoxCollider(pp.x, pt.y + 4.3, pp.z, 0.42, 4.3, 0.42, yaw, 'barrier');
+      steelGantryMats.push(dummy.matrix.clone());
+      addBoxCollider(pp.x, pt.y + 4.4, pp.z, 0.42, 4.4, 0.42, yaw, 'barrier');
     }
   }
 
-  const unitBox = own(new THREE.BoxGeometry(1, 1, 1));
   const cyanNeonMat = own(new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#22d3ee').multiplyScalar(2.6),
+    color: new THREE.Color('#38bdf8').multiplyScalar(1.85),
   }));
   const magentaNeonMat = own(new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#f43f5e').multiplyScalar(2.6),
-  }));
-  const purpleNeonMat = own(new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#c084fc').multiplyScalar(2.4),
+    color: new THREE.Color('#f43f5e').multiplyScalar(1.85),
   }));
 
   // 2. Concrete Jersey Barriers + Glowing Streetlamps & Neon Roadside Ribbons (strictly outside offTrackRadius!)
@@ -406,9 +600,9 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       poleMats.push(dummy.matrix.clone());
       ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.36, 'barrier');
 
-      // Roadside vertical neon light bar
-      dummy.position.set(lp.x, ly + 5.2, lp.z);
-      dummy.scale.set(0.32, 3.6, 0.32);
+      // Thin modern roadside LED guide strip mounted subtly near streetlamp base
+      dummy.position.set(lp.x, ly + 1.6, lp.z);
+      dummy.scale.set(0.10, 1.8, 0.10);
       dummy.updateMatrix();
       if (side > 0) cyanNeonMats.push(dummy.matrix.clone());
       else magentaNeonMats.push(dummy.matrix.clone());
@@ -437,6 +631,21 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     }
   }
 
+  if (steelGantryMats.length > 0) {
+    const steelMat = own(new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.32,
+      metalness: 0.82,
+      envMapIntensity: 1.4,
+    }));
+    const sInst = new THREE.InstancedMesh(unitBox, steelMat, steelGantryMats.length);
+    sInst.frustumCulled = false;
+    sInst.castShadow = true;
+    sInst.receiveShadow = true;
+    steelGantryMats.forEach((m, idx) => sInst.setMatrixAt(idx, m));
+    sInst.instanceMatrix.needsUpdate = true;
+    group.add(sInst);
+  }
   if (cyanNeonMats.length > 0) {
     const inst = new THREE.InstancedMesh(unitBox, cyanNeonMat, cyanNeonMats.length);
     inst.frustumCulled = false;
@@ -448,13 +657,6 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const inst = new THREE.InstancedMesh(unitBox, magentaNeonMat, magentaNeonMats.length);
     inst.frustumCulled = false;
     magentaNeonMats.forEach((m, idx) => inst.setMatrixAt(idx, m));
-    inst.instanceMatrix.needsUpdate = true;
-    group.add(inst);
-  }
-  if (purpleNeonMats.length > 0) {
-    const inst = new THREE.InstancedMesh(unitBox, purpleNeonMat, purpleNeonMats.length);
-    inst.frustumCulled = false;
-    purpleNeonMats.forEach((m, idx) => inst.setMatrixAt(idx, m));
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
   }
