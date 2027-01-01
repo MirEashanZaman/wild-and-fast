@@ -528,6 +528,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.scale.set(0.38, 8.6, 0.38);
       dummy.updateMatrix();
       purpleNeonMats.push(dummy.matrix.clone());
+      addBoxCollider(pp.x, pt.y + 4.3, pp.z, 0.42, 4.3, 0.42, yaw, 'barrier');
     }
   }
 
@@ -583,6 +584,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.scale.set(0.24, 9.6, 0.24);
       dummy.updateMatrix();
       poleMats.push(dummy.matrix.clone());
+      ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.32, 'barrier');
 
       const headPos = lp.clone().addScaledVector(right, -side * 1.4);
       dummy.position.set(headPos.x, ly + 9.4, headPos.z);
@@ -621,18 +623,21 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
 
   if (cyanNeonMats.length > 0) {
     const inst = new THREE.InstancedMesh(unitBox, cyanNeonMat, cyanNeonMats.length);
+    inst.frustumCulled = false;
     cyanNeonMats.forEach((m, idx) => inst.setMatrixAt(idx, m));
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
   }
   if (magentaNeonMats.length > 0) {
     const inst = new THREE.InstancedMesh(unitBox, magentaNeonMat, magentaNeonMats.length);
+    inst.frustumCulled = false;
     magentaNeonMats.forEach((m, idx) => inst.setMatrixAt(idx, m));
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
   }
   if (purpleNeonMats.length > 0) {
     const inst = new THREE.InstancedMesh(unitBox, purpleNeonMat, purpleNeonMats.length);
+    inst.frustumCulled = false;
     purpleNeonMats.forEach((m, idx) => inst.setMatrixAt(idx, m));
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
@@ -640,12 +645,14 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   if (poleMats.length > 0) {
     const poleMat = own(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.4, metalness: 0.7 }));
     const pInst = new THREE.InstancedMesh(unitBox, poleMat, poleMats.length);
+    pInst.frustumCulled = false;
     poleMats.forEach((m, idx) => pInst.setMatrixAt(idx, m));
     pInst.instanceMatrix.needsUpdate = true;
     group.add(pInst);
 
     const lampMat = own(new THREE.MeshBasicMaterial({ color: new THREE.Color('#fef08a').multiplyScalar(1.9) }));
     const lInst = new THREE.InstancedMesh(unitBox, lampMat, lampHeadMats.length);
+    lInst.frustumCulled = false;
     lampHeadMats.forEach((m, idx) => lInst.setMatrixAt(idx, m));
     lInst.instanceMatrix.needsUpdate = true;
     group.add(lInst);
@@ -653,6 +660,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   if (barrierMats.length > 0) {
     const barMat = own(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.72, metalness: 0.15 }));
     const barInst = new THREE.InstancedMesh(unitBox, barMat, barrierMats.length);
+    barInst.frustumCulled = false;
     barInst.castShadow = true;
     barInst.receiveShadow = true;
     barrierMats.forEach((m, idx) => barInst.setMatrixAt(idx, m));
@@ -735,6 +743,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     dummy.scale.setScalar(s);
     dummy.updateMatrix();
     boulevardTreeMats.push(dummy.matrix.clone());
+    ctx.addCylinderCollider(tp.x, ty + 2.6 * s, tp.z, 2.6 * s, 0.46 * s, 'tree');
   }
   if (boulevardTreeMats.length > 0) {
     mountInstancedGLBProp(
