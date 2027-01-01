@@ -344,8 +344,13 @@ export function applySubsurfaceScattering<T extends THREE.MeshStandardMaterial>(
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-        vSssWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vSssWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+        #ifdef USE_INSTANCING
+          vSssWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+          vSssWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        #else
+          vSssWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vSssWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+        #endif`
       );
 
     shader.fragmentShader = shader.fragmentShader
