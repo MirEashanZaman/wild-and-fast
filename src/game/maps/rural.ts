@@ -58,13 +58,17 @@ function buildRuralMudZones(): SurfaceZone[] {
   });
 }
 
-function createFarmlandTerrainTexture(): THREE.CanvasTexture {
+function createFarmlandTerrainTextures(): {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+} {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -72,9 +76,11 @@ function createFarmlandTerrainTexture(): THREE.CanvasTexture {
       const v = y / size;
       const patch = tileableFBM(u, v, 4, 3, 313);
       const grass = tileableFBM(u, v, 24, 3, 719);
-      // Subtle mowed field stripes
+      // Subtle mowed field furrows
       const stripe = Math.sin(u * Math.PI * 16) * 0.5 + 0.5;
       const isWheat = patch > 0.56;
+
+      heights[y * size + x] = 0.5 + (patch - 0.5) * 0.25 + (grass - 0.5) * 0.35 + (stripe - 0.5) * 0.22;
 
       let r: number;
       let g: number;
@@ -99,13 +105,22 @@ function createFarmlandTerrainTexture(): THREE.CanvasTexture {
     }
   }
   ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(28, 28);
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const normalC = buildNormalMapFromHeight(heights, size, 2.8);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(28, 28);
+  map.anisotropy = 4;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const normalMap = new THREE.CanvasTexture(normalC);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(28, 28);
+  normalMap.anisotropy = 4;
+
+  return { map, normalMap };
 }
 
 function createDirtRoadTextures(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
@@ -232,16 +247,19 @@ export const RURAL_MAP_CONFIG: MapConfig = {
     terrainFriction: 0.96,
     terrainRestitution: 0.04,
     createTerrainMaterial: () => {
-      const tex = createFarmlandTerrainTexture();
+      const { map, normalMap } = createFarmlandTerrainTextures();
       const mat = new THREE.MeshStandardMaterial({
-        map: tex,
+        map,
+        normalMap,
+        normalScale: new THREE.Vector2(1.2, 1.2),
         roughness: 0.9,
         metalness: 0.02,
       });
       return {
         material: mat,
         dispose: () => {
-          tex.dispose();
+          map.dispose();
+          normalMap.dispose();
           mat.dispose();
         },
       };
