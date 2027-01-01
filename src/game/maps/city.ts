@@ -678,6 +678,43 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     lightShafts.push(shaft);
   }
 
+  // 6. Urban Boulevard Ornamental Trees with Nocturnal Backlit Subsurface Scattering & Shadow Wrap
+  const boulevardTreeMats: THREE.Matrix4[] = [];
+  const treeSamples = 28;
+  for (let i = 0; i < treeSamples; i++) {
+    const t = (i + 0.35) / treeSamples;
+    const pt = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t).normalize();
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const lim = getTrackLimitsAt(t);
+    const side = i % 2 === 0 ? -1 : 1;
+    const tp = pt.clone().addScaledVector(right, side * (lim.rockClearanceRadius + 4.8));
+    const check = getClosestSample(tp.x, tp.z);
+    if (check.dist < check.sample.limits.rockClearanceRadius + 3.2) continue;
+    const ty = sampleGroundHeight(tp.x, tp.z);
+    const s = 0.72 + seededRand() * 0.35;
+    dummy.position.set(tp.x, ty - 0.1, tp.z);
+    dummy.rotation.set(0, seededRand() * Math.PI * 2, 0);
+    dummy.scale.setScalar(s);
+    dummy.updateMatrix();
+    boulevardTreeMats.push(dummy.matrix.clone());
+  }
+  if (boulevardTreeMats.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/oak_tree.glb',
+      group,
+      boulevardTreeMats,
+      {
+        targetHeight: 8.2,
+        castShadow: false,
+        receiveShadow: true,
+        foliageSssColor: '#38bdf8',
+      },
+      () => disposed,
+      own
+    );
+  }
+
   return {
     lightShafts,
     setPlanarReflectionsEnabled: (enabled: boolean) => {
