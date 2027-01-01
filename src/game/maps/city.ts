@@ -61,6 +61,7 @@ function buildCityWetZones(): SurfaceZone[] {
 function createCityTerrainTextures(): {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
   aoMap: THREE.CanvasTexture;
 } {
   const size = 512;
@@ -69,6 +70,12 @@ function createCityTerrainTextures(): {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
+
+  const roughC = document.createElement('canvas');
+  roughC.width = size;
+  roughC.height = size;
+  const rCtx = roughC.getContext('2d')!;
+  const rImg = rCtx.createImageData(size, size);
 
   const aoC = document.createElement('canvas');
   aoC.width = size;
@@ -99,6 +106,17 @@ function createCityTerrainTextures(): {
       img.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(base * 1.18)));
       img.data[idx + 3] = 255;
 
+      // Glossy wet concrete puddles (~28), damp concrete (~145), matte joints (~215)
+      const roughVal = isJoint
+        ? 215
+        : isPuddle
+          ? Math.floor(24 + grain * 24)
+          : Math.floor(135 + grain * 45);
+      rImg.data[idx] = roughVal;
+      rImg.data[idx + 1] = roughVal;
+      rImg.data[idx + 2] = roughVal;
+      rImg.data[idx + 3] = 255;
+
       const aoVal = isJoint ? 105 : Math.max(135, Math.min(255, Math.floor(210 + (grain - 0.5) * 42)));
       aoImg.data[idx] = aoVal;
       aoImg.data[idx + 1] = aoVal;
@@ -107,6 +125,7 @@ function createCityTerrainTextures(): {
     }
   }
   ctx.putImageData(img, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
   aoCtx.putImageData(aoImg, 0, 0);
   const normalC = buildNormalMapFromHeight(heights, size, 2.4);
 
@@ -123,13 +142,19 @@ function createCityTerrainTextures(): {
   normalMap.repeat.set(34, 34);
   normalMap.anisotropy = 4;
 
+  const roughnessMap = new THREE.CanvasTexture(roughC);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(34, 34);
+  roughnessMap.anisotropy = 4;
+
   const aoMap = new THREE.CanvasTexture(aoC);
   aoMap.wrapS = THREE.RepeatWrapping;
   aoMap.wrapT = THREE.RepeatWrapping;
   aoMap.repeat.set(34, 34);
   aoMap.anisotropy = 4;
 
-  return { map, normalMap, aoMap };
+  return { map, normalMap, roughnessMap, aoMap };
 }
 
 function createWetAsphaltRoadTextures(): {
@@ -292,14 +317,15 @@ export const CITY_MAP_CONFIG: MapConfig = {
     terrainFriction: 0.95,
     terrainRestitution: 0.04,
     createTerrainMaterial: () => {
-      const { map, normalMap, aoMap } = createCityTerrainTextures();
+      const { map, normalMap, roughnessMap, aoMap } = createCityTerrainTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
         normalMap,
         normalScale: new THREE.Vector2(1.1, 1.1),
+        roughnessMap,
+        roughness: 1.0,
         aoMap,
         aoMapIntensity: 0.82,
-        roughness: 0.48,
         metalness: 0.16,
       });
       return {
@@ -307,6 +333,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
         dispose: () => {
           map.dispose();
           normalMap.dispose();
+          roughnessMap.dispose();
           aoMap.dispose();
           mat.dispose();
         },
