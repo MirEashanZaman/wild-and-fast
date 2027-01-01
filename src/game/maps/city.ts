@@ -164,6 +164,7 @@ function createWetAsphaltRoadTextures(): {
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
   aoMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
 } {
   const size = 512;
   const albedoC = document.createElement('canvas');
@@ -181,9 +182,15 @@ function createWetAsphaltRoadTextures(): {
   aoC.height = size;
   const aoCtx = aoC.getContext('2d')!;
 
+  const emC = document.createElement('canvas');
+  emC.width = size;
+  emC.height = size;
+  const emCtx = emC.getContext('2d')!;
+
   const aImg = aCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
   const aoImg = aoCtx.createImageData(size, size);
+  const emImg = emCtx.createImageData(size, size);
   const heights = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
@@ -228,11 +235,28 @@ function createWetAsphaltRoadTextures(): {
       aoImg.data[idx + 1] = aoVal;
       aoImg.data[idx + 2] = aoVal;
       aoImg.data[idx + 3] = 255;
+
+      // Dedicated Emissive Map: subtle neon-cyan road edge strips + glowing amber center lane markers
+      if (isOuterLine) {
+        emImg.data[idx] = 56;
+        emImg.data[idx + 1] = 189;
+        emImg.data[idx + 2] = 248;
+      } else if (isCenterDash) {
+        emImg.data[idx] = 251;
+        emImg.data[idx + 1] = 191;
+        emImg.data[idx + 2] = 36;
+      } else {
+        emImg.data[idx] = 0;
+        emImg.data[idx + 1] = 0;
+        emImg.data[idx + 2] = 0;
+      }
+      emImg.data[idx + 3] = 255;
     }
   }
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
   aoCtx.putImageData(aoImg, 0, 0);
+  emCtx.putImageData(emImg, 0, 0);
   const normalC = buildNormalMapFromHeight(heights, size, 2.2);
 
   const map = new THREE.CanvasTexture(albedoC);
@@ -260,7 +284,14 @@ function createWetAsphaltRoadTextures(): {
   aoMap.repeat.set(1, 115);
   aoMap.anisotropy = 8;
 
-  return { map, normalMap, roughnessMap, aoMap };
+  const emissiveMap = new THREE.CanvasTexture(emC);
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.repeat.set(1, 115);
+  emissiveMap.anisotropy = 8;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+  return { map, normalMap, roughnessMap, aoMap, emissiveMap };
 }
 
 export const CITY_MAP_CONFIG: MapConfig = {
@@ -342,7 +373,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
       };
     },
     createRoadMaterial: () => {
-      const { map, normalMap, roughnessMap, aoMap } = createWetAsphaltRoadTextures();
+      const { map, normalMap, roughnessMap, aoMap, emissiveMap } = createWetAsphaltRoadTextures();
       const mat = new THREE.MeshStandardMaterial({
         map,
         normalMap,
@@ -351,6 +382,9 @@ export const CITY_MAP_CONFIG: MapConfig = {
         roughness: 1.0,
         aoMap,
         aoMapIntensity: 0.82,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap,
+        emissiveIntensity: 1.25,
         metalness: 0.24,
         envMapIntensity: 1.55,
         polygonOffset: true,
@@ -364,6 +398,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
           normalMap.dispose();
           roughnessMap.dispose();
           aoMap.dispose();
+          emissiveMap.dispose();
           mat.dispose();
         },
       };
