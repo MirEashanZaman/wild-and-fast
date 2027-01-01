@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { buildNormalMapFromHeight, tileableFBM } from '../textures';
+import { loadKTX2Texture } from '../ktx2';
 import { createVolumetricShaftMaterial, createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
@@ -60,218 +60,105 @@ function buildRuralMudZones(): SurfaceZone[] {
   });
 }
 
-function createFarmlandTerrainTextures(): {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-} {
-  const size = 512;
+/** Soft horizontal edge feather alphaMap so photoscanned gravel road blends cleanly into meadow grass */
+function createRuralRoadEdgeAlphaMap(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 4;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(size, size);
-
-  const roughC = document.createElement('canvas');
-  roughC.width = size;
-  roughC.height = size;
-  const rCtx = roughC.getContext('2d')!;
-  const rImg = rCtx.createImageData(size, size);
-
-  const aoC = document.createElement('canvas');
-  aoC.width = size;
-  aoC.height = size;
-  const aoCtx = aoC.getContext('2d')!;
-  const aoImg = aoCtx.createImageData(size, size);
-  const heights = new Float32Array(size * size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const v = y / size;
-      const patch = tileableFBM(u, v, 4, 3, 313);
-      const grass = tileableFBM(u, v, 24, 3, 719);
-      // Subtle mowed field furrows
-      const stripe = Math.sin(u * Math.PI * 16) * 0.5 + 0.5;
-      const isWheat = patch > 0.56;
-
-      heights[y * size + x] = 0.5 + (patch - 0.5) * 0.25 + (grass - 0.5) * 0.35 + (stripe - 0.5) * 0.22;
-
-      let r: number;
-      let g: number;
-      let b: number;
-      if (isWheat) {
-        // Sunlit golden wheat field
-        r = 166 + grass * 32 + stripe * 14;
-        g = 142 + grass * 26 + stripe * 10;
-        b = 64 + grass * 16;
-      } else {
-        // Lush countryside pasture green
-        r = 78 + grass * 26 + stripe * 10;
-        g = 118 + grass * 32 + stripe * 14;
-        b = 52 + grass * 16;
-      }
-
-      const idx = (y * size + x) * 4;
-      img.data[idx] = Math.min(255, Math.floor(r));
-      img.data[idx + 1] = Math.min(255, Math.floor(g));
-      img.data[idx + 2] = Math.min(255, Math.floor(b));
+  const img = ctx.createImageData(w, h);
+  for (let x = 0; x < w; x++) {
+    const u = x / (w - 1);
+    const edgeT = Math.max(0, Math.min(1, Math.min(u / 0.14, (1 - u) / 0.14)));
+    const a = Math.floor(edgeT * edgeT * (3 - 2 * edgeT) * 255);
+    for (let y = 0; y < h; y++) {
+      const idx = (y * w + x) * 4;
+      img.data[idx] = a;
+      img.data[idx + 1] = a;
+      img.data[idx + 2] = a;
       img.data[idx + 3] = 255;
-
-      // Dry wheat is very matte (~238), dew-damped pasture grass slightly smoother (~190)
-      const roughVal = Math.max(165, Math.min(250, Math.floor((isWheat ? 236 : 196) + (grass - 0.5) * 30)));
-      rImg.data[idx] = roughVal;
-      rImg.data[idx + 1] = roughVal;
-      rImg.data[idx + 2] = roughVal;
-      rImg.data[idx + 3] = 255;
-
-      const aoVal = Math.max(125, Math.min(255, Math.floor(195 + (grass - 0.5) * 45 + (stripe - 0.5) * 32)));
-      aoImg.data[idx] = aoVal;
-      aoImg.data[idx + 1] = aoVal;
-      aoImg.data[idx + 2] = aoVal;
-      aoImg.data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  rCtx.putImageData(rImg, 0, 0);
-  aoCtx.putImageData(aoImg, 0, 0);
-  const normalC = buildNormalMapFromHeight(heights, size, 2.8);
-
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(28, 28);
-  map.anisotropy = 4;
-  map.colorSpace = THREE.SRGBColorSpace;
-
-  const normalMap = new THREE.CanvasTexture(normalC);
-  normalMap.wrapS = THREE.RepeatWrapping;
-  normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(28, 28);
-  normalMap.anisotropy = 4;
-
-  const roughnessMap = new THREE.CanvasTexture(roughC);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(28, 28);
-  roughnessMap.anisotropy = 4;
-
-  const aoMap = new THREE.CanvasTexture(aoC);
-  aoMap.wrapS = THREE.RepeatWrapping;
-  aoMap.wrapT = THREE.RepeatWrapping;
-  aoMap.repeat.set(28, 28);
-  aoMap.anisotropy = 4;
-
-  return { map, normalMap, roughnessMap, aoMap };
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
 }
 
-function createDirtRoadTextures(): {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
+function createPhotoscannedRuralTerrainMaterial(): {
+  material: THREE.MeshStandardMaterial;
+  dispose: () => void;
 } {
-  const size = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(size, size);
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#b8cc9e',
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughness: 1.0,
+    aoMapIntensity: 0.82,
+    metalness: 0.02,
+  });
+  const opts = { repeatX: 44, repeatY: 44, anisotropy: 4 };
+  const hDiff = loadKTX2Texture('/assets/textures/rural/aerial_grass_rock_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
+  const hNor = loadKTX2Texture('/assets/textures/rural/aerial_grass_rock_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
+  const hRough = loadKTX2Texture('/assets/textures/rural/aerial_grass_rock_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
+  const hAo = loadKTX2Texture('/assets/textures/rural/aerial_grass_rock_ao_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.aoMap = t; mat.needsUpdate = true; });
+  mat.map = hDiff.placeholder;
+  mat.normalMap = hNor.placeholder;
+  mat.roughnessMap = hRough.placeholder;
+  mat.aoMap = hAo.placeholder;
+  return {
+    material: mat,
+    dispose: () => {
+      hDiff.dispose();
+      hNor.dispose();
+      hRough.dispose();
+      hAo.dispose();
+      mat.dispose();
+    },
+  };
+}
 
-  const roughC = document.createElement('canvas');
-  roughC.width = size;
-  roughC.height = size;
-  const rCtx = roughC.getContext('2d')!;
-  const rImg = rCtx.createImageData(size, size);
-
-  const aoC = document.createElement('canvas');
-  aoC.width = size;
-  aoC.height = size;
-  const aoCtx = aoC.getContext('2d')!;
-  const aoImg = aoCtx.createImageData(size, size);
-  const heights = new Float32Array(size * size);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const v = y / size;
-      const fbm = tileableFBM(u, v, 8, 4, 449);
-      const pebbles = tileableFBM(u, v, 32, 3, 661);
-
-      const rutL = Math.exp(-Math.pow((u - 0.29) / 0.085, 2));
-      const rutR = Math.exp(-Math.pow((u - 0.71) / 0.085, 2));
-      const rut = Math.max(rutL, rutR);
-      heights[y * size + x] = 0.58 - rut * 0.34 + (fbm - 0.5) * 0.2 + (pebbles - 0.5) * 0.16;
-
-      // Center grassy crown on rural dirt lane
-      const grassCrown = Math.exp(-Math.pow((u - 0.5) / 0.075, 2)) * 0.45 * (fbm > 0.42 ? 1 : 0);
-
-      const edgeNoise = (fbm - 0.5) * 0.07;
-      const edgeT = Math.max(0, Math.min(1, Math.min((u + edgeNoise) / 0.15, (1 - u + edgeNoise) / 0.15)));
-      const softAlpha = edgeT * edgeT * (3 - 2 * edgeT);
-
-      let r = 118 - rut * 28 + (fbm - 0.5) * 22 + (pebbles - 0.5) * 16;
-      let g = 86 - rut * 22 + (fbm - 0.5) * 18 + (pebbles - 0.5) * 12;
-      let b = 56 - rut * 16 + (fbm - 0.5) * 12 + (pebbles - 0.5) * 8;
-
-      if (grassCrown > 0.02) {
-        r = r * (1 - grassCrown) + 82 * grassCrown;
-        g = g * (1 - grassCrown) + 114 * grassCrown;
-        b = b * (1 - grassCrown) + 52 * grassCrown;
-      }
-
-      const idx = (y * size + x) * 4;
-      img.data[idx] = Math.max(0, Math.min(255, Math.floor(r)));
-      img.data[idx + 1] = Math.max(0, Math.min(255, Math.floor(g)));
-      img.data[idx + 2] = Math.max(0, Math.min(255, Math.floor(b)));
-      img.data[idx + 3] = Math.floor(softAlpha * 255);
-
-      // Compacted damp wheel ruts are smoother (~155), loose gravel shoulders matte (~238)
-      const roughVal = Math.max(130, Math.min(248, Math.floor(232 - rut * 74 + (pebbles - 0.5) * 26)));
-      rImg.data[idx] = roughVal;
-      rImg.data[idx + 1] = roughVal;
-      rImg.data[idx + 2] = roughVal;
-      rImg.data[idx + 3] = 255;
-
-      const aoVal = Math.max(115, Math.min(255, Math.floor(215 - rut * 55 + (pebbles - 0.5) * 34)));
-      aoImg.data[idx] = aoVal;
-      aoImg.data[idx + 1] = aoVal;
-      aoImg.data[idx + 2] = aoVal;
-      aoImg.data[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  rCtx.putImageData(rImg, 0, 0);
-  aoCtx.putImageData(aoImg, 0, 0);
-  const normalC = buildNormalMapFromHeight(heights, size, 3.8);
-
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(1, 120);
-  map.anisotropy = 8;
-  map.colorSpace = THREE.SRGBColorSpace;
-
-  const normalMap = new THREE.CanvasTexture(normalC);
-  normalMap.wrapS = THREE.RepeatWrapping;
-  normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(1, 120);
-  normalMap.anisotropy = 8;
-
-  const roughnessMap = new THREE.CanvasTexture(roughC);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(1, 120);
-  roughnessMap.anisotropy = 8;
-
-  const aoMap = new THREE.CanvasTexture(aoC);
-  aoMap.wrapS = THREE.RepeatWrapping;
-  aoMap.wrapT = THREE.RepeatWrapping;
-  aoMap.repeat.set(1, 120);
-  aoMap.anisotropy = 8;
-
-  return { map, normalMap, roughnessMap, aoMap };
+function createPhotoscannedRuralRoadMaterial(): {
+  material: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const alphaMap = createRuralRoadEdgeAlphaMap();
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#c9b497',
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    roughness: 1.0,
+    aoMapIntensity: 0.85,
+    metalness: 0.02,
+    alphaMap,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const opts = { repeatX: 1, repeatY: 96, anisotropy: 8 };
+  const hDiff = loadKTX2Texture('/assets/textures/rural/gravel_road_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
+  const hNor = loadKTX2Texture('/assets/textures/rural/gravel_road_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
+  const hRough = loadKTX2Texture('/assets/textures/rural/gravel_road_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
+  const hAo = loadKTX2Texture('/assets/textures/rural/gravel_road_ao_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.aoMap = t; mat.needsUpdate = true; });
+  mat.map = hDiff.placeholder;
+  mat.normalMap = hNor.placeholder;
+  mat.roughnessMap = hRough.placeholder;
+  mat.aoMap = hAo.placeholder;
+  return {
+    material: mat,
+    dispose: () => {
+      alphaMap.dispose();
+      hDiff.dispose();
+      hNor.dispose();
+      hRough.dispose();
+      hAo.dispose();
+      mat.dispose();
+    },
+  };
 }
 
 export const RURAL_MAP_CONFIG: MapConfig = {
@@ -336,57 +223,8 @@ export const RURAL_MAP_CONFIG: MapConfig = {
   ground: {
     terrainFriction: 0.96,
     terrainRestitution: 0.04,
-    createTerrainMaterial: () => {
-      const { map, normalMap, roughnessMap, aoMap } = createFarmlandTerrainTextures();
-      const mat = new THREE.MeshStandardMaterial({
-        map,
-        normalMap,
-        normalScale: new THREE.Vector2(1.2, 1.2),
-        roughnessMap,
-        roughness: 1.0,
-        aoMap,
-        aoMapIntensity: 0.80,
-        metalness: 0.02,
-      });
-      return {
-        material: mat,
-        dispose: () => {
-          map.dispose();
-          normalMap.dispose();
-          roughnessMap.dispose();
-          aoMap.dispose();
-          mat.dispose();
-        },
-      };
-    },
-    createRoadMaterial: () => {
-      const { map, normalMap, roughnessMap, aoMap } = createDirtRoadTextures();
-      const mat = new THREE.MeshStandardMaterial({
-        map,
-        normalMap,
-        normalScale: new THREE.Vector2(1.4, 1.4),
-        roughnessMap,
-        roughness: 1.0,
-        aoMap,
-        aoMapIntensity: 0.85,
-        metalness: 0.02,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      });
-      return {
-        material: mat,
-        dispose: () => {
-          map.dispose();
-          normalMap.dispose();
-          roughnessMap.dispose();
-          aoMap.dispose();
-          mat.dispose();
-        },
-      };
-    },
+    createTerrainMaterial: createPhotoscannedRuralTerrainMaterial,
+    createRoadMaterial: createPhotoscannedRuralRoadMaterial,
     tireTrackColor: '#4a3520',
   },
   scenery: {
