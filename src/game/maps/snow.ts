@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadKTX2Texture } from '../ktx2';
-import { applySubsurfaceScattering, createVolumetricShaftMaterial, createWaterCausticsMaterial, ensureAOChannel } from '../shaders';
+import { createVolumetricShaftMaterial, createWaterCausticsMaterial, ensureAOChannel } from '../shaders';
 import { mountInstancedGLBProp } from './glbInstancer';
 import type {
   MapConfig,
@@ -387,57 +387,6 @@ function createRadialIceAlphaMap(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Creates a realistic snow-dusted evergreen spruce cross-card texture for distant LOD1 pines (zero cones!) */
-function createSnowPineCardTexture(): THREE.CanvasTexture {
-  const w = 128;
-  const h = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, w, h);
-
-  // Dark weathered pine trunk
-  ctx.fillStyle = '#3b281c';
-  ctx.fillRect(w * 0.45, h * 0.74, w * 0.1, h * 0.26);
-
-  // Layered organic spruce bough tiers with snow-dusted upper needles
-  const tiers = 9;
-  for (let i = 0; i < tiers; i++) {
-    const t = i / (tiers - 1);
-    const yTop = h * (0.04 + t * 0.68);
-    const tierH = h * (0.14 + t * 0.05);
-    const halfW = w * (0.10 + t * 0.36);
-
-    // Deep alpine spruce needles
-    ctx.fillStyle = i % 2 === 0 ? '#1b382a' : '#234635';
-    ctx.beginPath();
-    ctx.moveTo(w * 0.5, yTop);
-    ctx.lineTo(w * 0.5 - halfW, yTop + tierH);
-    ctx.lineTo(w * 0.5 - halfW * 0.35, yTop + tierH * 0.82);
-    ctx.lineTo(w * 0.5, yTop + tierH * 1.04);
-    ctx.lineTo(w * 0.5 + halfW * 0.35, yTop + tierH * 0.82);
-    ctx.lineTo(w * 0.5 + halfW, yTop + tierH);
-    ctx.closePath();
-    ctx.fill();
-
-    // Snow dusting on upper bough ridges
-    ctx.fillStyle = 'rgba(226, 240, 252, 0.78)';
-    ctx.beginPath();
-    ctx.moveTo(w * 0.5, yTop);
-    ctx.lineTo(w * 0.5 - halfW * 0.72, yTop + tierH * 0.48);
-    ctx.lineTo(w * 0.5, yTop + tierH * 0.32);
-    ctx.lineTo(w * 0.5 + halfW * 0.72, yTop + tierH * 0.48);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 /** High-visibility red/white striped alpine road-edge marker pole texture */
 function createSnowPoleTextures(): {
   map: THREE.CanvasTexture;
@@ -717,41 +666,29 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
     }
   }
 
-  // GPU Instanced 2-Tier LOD for Pine Trees (zero cone trees!):
-  // - LOD0 (< 85m): full-detail CC-BY pine_tree.glb (castShadow: true, zero SSS)
-  // - LOD1 (>= 85m): 6-tri textured snow-dusted spruce cross-card (1 draw call, castShadow: false)
+  // GPU Instanced Real 3D Pine Trees (no flat cross-card pop-in; fog-distance culled beyond 220m)
   let pineLod0Meshes: THREE.InstancedMesh[] = [];
-  let pineLod1Mesh: THREE.InstancedMesh | null = null;
+  const PINE_CULL_DIST_SQ = 220 * 220;
+  const updatePineDistanceCull = (cx: number, cz: number) => {
+    if (pineLod0Meshes.length === 0) return;
+    let visIdx = 0;
+    for (let i = 0; i < pinePositions.length; i++) {
+      const dx = pinePositions[i].x - cx;
+      const dz = pinePositions[i].z - cz;
+      if (dx * dx + dz * dz < PINE_CULL_DIST_SQ) {
+        const mtx = pineMatrices[i];
+        for (let m = 0; m < pineLod0Meshes.length; m++) {
+          pineLod0Meshes[m].setMatrixAt(visIdx, mtx);
+        }
+        visIdx++;
+      }
+    }
+    for (let m = 0; m < pineLod0Meshes.length; m++) {
+      pineLod0Meshes[m].count = visIdx;
+      pineLod0Meshes[m].instanceMatrix.needsUpdate = true;
+    }
+  };
   if (pineMatrices.length > 0) {
-    const cardA = new THREE.PlaneGeometry(6.2, 13.5);
-    cardA.translate(0, 6.75, 0);
-    const cardB = new THREE.PlaneGeometry(6.2, 13.5);
-    cardB.rotateY(Math.PI / 3);
-    cardB.translate(0, 6.75, 0);
-    const cardC = new THREE.PlaneGeometry(6.2, 13.5);
-    cardC.rotateY(-Math.PI / 3);
-    cardC.translate(0, 6.75, 0);
-    const lod1Geo = own(mergeGeometries([cardA, cardB, cardC], false)!);
-    cardA.dispose();
-    cardB.dispose();
-    cardC.dispose();
-
-    const pineCardTex = own(createSnowPineCardTexture());
-    const lod1Mat = own(new THREE.MeshStandardMaterial({
-      map: pineCardTex,
-      alphaTest: 0.35,
-      side: THREE.DoubleSide,
-      roughness: 0.88,
-      metalness: 0.02,
-    }));
-    applySubsurfaceScattering(lod1Mat, '#6ee7b7', 0.36, 0.22);
-    pineLod1Mesh = new THREE.InstancedMesh(lod1Geo, lod1Mat, pineMatrices.length);
-    pineLod1Mesh.frustumCulled = false;
-    pineLod1Mesh.castShadow = false;
-    pineLod1Mesh.receiveShadow = true;
-    pineLod1Mesh.count = 0;
-    group.add(pineLod1Mesh);
-
     mountInstancedGLBProp(
       '/assets/props/pine_tree.glb',
       group,
@@ -763,6 +700,8 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
         foliageSssColor: '#6ee7b7',
         onMounted: (meshes) => {
           pineLod0Meshes = meshes;
+          const startPt = curve.getPointAt(0);
+          updatePineDistanceCull(startPt.x, startPt.z);
         },
       },
       () => disposed,
@@ -1113,7 +1052,6 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
   group.add(lakeCaustics);
 
   let lastLodUpdateSec = -1;
-  const PINE_LOD_DIST_SQ = 85 * 85;
   const ROCK_LOD_DIST_SQ = 80 * 80;
 
   return {
@@ -1126,35 +1064,13 @@ function buildSnowScenery(ctx: MapSceneryContext): MapSceneryResult {
       shaftMat.uniforms.uTime.value = timeSec;
       lakeCausticsMat.uniforms.uTime.value = timeSec;
 
-      // Partition instanced pines & boulders into LOD0 (near) vs LOD1 (far) every 0.25s
+      // Update fog-distance pine culling & boulder LOD every 0.25s
       if (cameraPos && timeSec - lastLodUpdateSec >= 0.25) {
         lastLodUpdateSec = timeSec;
         const cx = cameraPos.x;
         const cz = cameraPos.z;
 
-        if (pineLod0Meshes.length > 0 && pineLod1Mesh) {
-          let nearIdx = 0;
-          let farIdx = 0;
-          for (let i = 0; i < pinePositions.length; i++) {
-            const dx = pinePositions[i].x - cx;
-            const dz = pinePositions[i].z - cz;
-            if (dx * dx + dz * dz < PINE_LOD_DIST_SQ) {
-              const mtx = pineMatrices[i];
-              for (let m = 0; m < pineLod0Meshes.length; m++) {
-                pineLod0Meshes[m].setMatrixAt(nearIdx, mtx);
-              }
-              nearIdx++;
-            } else {
-              pineLod1Mesh.setMatrixAt(farIdx++, pineMatrices[i]);
-            }
-          }
-          for (let m = 0; m < pineLod0Meshes.length; m++) {
-            pineLod0Meshes[m].count = nearIdx;
-            pineLod0Meshes[m].instanceMatrix.needsUpdate = true;
-          }
-          pineLod1Mesh.count = farIdx;
-          pineLod1Mesh.instanceMatrix.needsUpdate = true;
-        }
+        updatePineDistanceCull(cx, cz);
 
         if (rockLod0Mesh && rockLod1Mesh) {
           let nearIdx = 0;
