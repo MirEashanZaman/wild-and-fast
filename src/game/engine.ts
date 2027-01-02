@@ -305,8 +305,8 @@ export class DesertRacingEngine {
     this.composer.addPass(this.colorGradePass);
     this.composer.addPass(new OutputPass());
 
-    // 3. JoltPhysics World & Shared Effects
-    this.world = new JoltPhysicsWorld(jolt, -14.5);
+    // 3. JoltPhysics World & Shared Effects (strong -17.5 m/s^2 gravity keeps cars planted)
+    this.world = new JoltPhysicsWorld(jolt, -17.5);
     this.tireTracks = new DesertTireTracks(this.scene);
     this.particles = new DesertParticleSystem(this.scene);
 
@@ -756,7 +756,8 @@ export class DesertRacingEngine {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
-    const rawDt = Math.min(0.05, (now - this.lastTime) / 1000);
+    // Clamp delta time strictly to 1/30s to prevent suspension/collision impulse explosions on frame hitches
+    const rawDt = Math.min(1 / 30, (now - this.lastTime) / 1000);
     this.lastTime = now;
     if (rawDt > 0.0005) {
       const instantFps = Math.min(240, 1 / rawDt);
@@ -855,9 +856,22 @@ export class DesertRacingEngine {
       for (const ai of this.aiRacers) {
         ai.stepPhysics(fixedStep, allowAIDrive, preProgress, this.raceTimeMs, racerPositions);
       }
-      this.world.step(fixedStep, 1);
+      this.world.step(fixedStep, 2);
       this.accumulator -= fixedStep;
       steps++;
+    }
+
+    // Diagnostic airborne logger: logs car height, ground height, vertical velocity & grounded wheels if car lifts off
+    {
+      const pPos = this.player.getPosition();
+      const gY = this.track.sampleGroundHeight(pPos.x, pPos.z);
+      const lift = pPos.y - gY;
+      if (lift > 1.45) {
+        const vy = this.player.getVerticalVelocity();
+        console.warn(
+          `[AIRBORNE_DEBUG] map=${this.activeMap.id} carY=${pPos.y.toFixed(2)} groundY=${gY.toFixed(2)} lift=${lift.toFixed(2)} vy=${vy.toFixed(2)} groundedWheels=${this.player.groundedWheels}`
+        );
+      }
     }
 
     this.player.syncVisuals(dt);
