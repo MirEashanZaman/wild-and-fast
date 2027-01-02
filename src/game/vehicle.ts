@@ -710,6 +710,12 @@ export function buildCarMesh(
         }
       });
 
+      // Realistic GLB car models already have sculpted headlights & taillights — remove generic boxes so nothing floats!
+      hlL.visible = false;
+      hlR.visible = false;
+      blL.visible = false;
+      blR.visible = false;
+
       // Universal 4-wheel extraction for every GLB that has 4 separate wheel nodes
       // (baja-titan / off_road_4x4, mirage-gt / rally_car, frost-rally / evo_rally, polar-subie / subaru_impreza).
       // Each wheel is detached preserving its exact world transform, re-centered around its own
