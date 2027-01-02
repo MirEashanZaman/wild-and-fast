@@ -139,6 +139,19 @@ export class DesertRacingEngine {
   private motionBlurEnabled: boolean = loadSavedMotionBlur();
   private cameraShakeEnabled: boolean = loadSavedCameraShake();
   private lensDropsEnabled: boolean = loadSavedLensDrops();
+  private readonly profileOverlayEnabled =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('profile') === '1';
+  private readonly lapBenchEnabled =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('bench') === 'lap';
+  private profileHudEl: HTMLPreElement | null = null;
+  private profileFrameMsSum = 0;
+  private profileFrameCount = 0;
+  private profileWorstMs = 0;
+  private profileLastUiUpdate = 0;
+  private lapBenchStarted = false;
+  private lapBenchActive = false;
+  private lapBenchDone = false;
+  private lapBenchT = 0;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private hemiLight!: THREE.HemisphereLight;
@@ -812,19 +825,40 @@ export class DesertRacingEngine {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
+    const rawElapsedMs = Math.max(0.5, now - this.lastTime);
     // Clamp delta time strictly to 1/30s to prevent suspension/collision impulse explosions on frame hitches
-    const rawDt = Math.min(1 / 30, (now - this.lastTime) / 1000);
+    const rawDt = Math.min(1 / 30, rawElapsedMs / 1000);
     this.lastTime = now;
     if (rawDt > 0.0005) {
       const instantFps = Math.min(240, 1 / rawDt);
       this.fpsSmoothed = this.fpsSmoothed * 0.92 + instantFps * 0.08;
     }
 
+    if (this.profileOverlayEnabled) {
+      this.renderer.info.autoReset = false;
+      this.renderer.info.reset();
+    }
+
     if (this.phase !== 'paused') {
       this.shaderTime += rawDt;
-      this.track.updateShaders(this.shaderTime, this.camera.position);
-      this.colorGradePass.uniforms.uTime.value = this.shaderTime;
-      this.updateSimulation(rawDt);
+      if (this.lapBenchActive && this.track) {
+        const pt = this.track.curve.getPointAt(this.lapBenchT % 1);
+        const tan = this.track.curve.getTangentAt(this.lapBenchT % 1).normalize();
+        const camPos = pt.clone().addScaledVector(tan, -8.5);
+        camPos.y = pt.y + 3.4;
+        const lookAt = pt.clone().addScaledVector(tan, 12.0);
+        lookAt.y = pt.y + 1.2;
+        this.camera.position.copy(camPos);
+        this.camera.lookAt(lookAt);
+        this.sunLight.target.position.copy(pt);
+        this.sunLight.position.copy(pt).addScaledVector(this.sunDirection, 95);
+        this.track.updateShaders(this.shaderTime, this.camera.position);
+        this.colorGradePass.uniforms.uTime.value = this.shaderTime;
+      } else {
+        this.track.updateShaders(this.shaderTime, this.camera.position);
+        this.colorGradePass.uniforms.uTime.value = this.shaderTime;
+        this.updateSimulation(rawDt);
+      }
     }
 
     if (this.quality === 'low') {
@@ -836,6 +870,10 @@ export class DesertRacingEngine {
       } catch {
         this.renderer.render(this.scene, this.camera);
       }
+    }
+
+    if (this.profileOverlayEnabled) {
+      this.updateProfileOverlay(now, rawElapsedMs);
     }
 
     // Expose live renderer metrics (draw calls, triangles, geometries, textures) on window.__WILD_PERF__
@@ -857,6 +895,148 @@ export class DesertRacingEngine {
       quality: this.quality,
     };
   };
+
+  private updateProfileOverlay(now: number, frameMs: number) {
+    if (!this.profileHudEl) {
+      const el = document.createElement('pre');
+      el.id = 'wild-profile-hud';
+      el.style.cssText =
+        'position:fixed;top:64px;left:16px;z-index:99999;background:rgba(5,8,14,0.90);color:#e2e8f0;padding:10px 12px;border:1px solid #38bdf8;border-radius:8px;font:12px/1.45 monospace;pointer-events:none;white-space:pre;';
+      document.body.appendChild(el);
+      this.profileHudEl = el;
+    }
+
+    if (this.lapBenchEnabled && !this.lapBenchStarted && this.phase === 'racing') {
+      this.lapBenchStarted = true;
+      void this.runFullLapBenchmark();
+    }
+
+    if (this.lapBenchDone) return;
+
+    this.profileFrameMsSum += frameMs;
+    this.profileFrameCount++;
+    if (frameMs > this.profileWorstMs && this.profileFrameCount > 15) {
+      this.profileWorstMs = frameMs;
+    }
+
+    if (!this.lapBenchActive && now - this.profileLastUiUpdate >= 250) {
+      this.profileLastUiUpdate = now;
+      const avgMs = this.profileFrameMsSum / Math.max(1, this.profileFrameCount);
+      const curFps = 1000 / Math.max(0.5, frameMs);
+      const avgFps = 1000 / Math.max(0.5, avgMs);
+      const minFps = this.profileWorstMs > 0 ? 1000 / this.profileWorstMs : curFps;
+      const calls = this.renderer.info.render.calls;
+      const tris = this.renderer.info.render.triangles;
+      const pos = this.player ? this.player.getPosition() : this.camera.position;
+      const trackInfo = this.track ? this.track.getClosestTrackT(pos) : null;
+      const tStr = trackInfo ? trackInfo.t.toFixed(2) : '0.00';
+      const w = this.renderer.domElement.width;
+      const h = this.renderer.domElement.height;
+      const dpr = this.renderer.getPixelRatio();
+
+      this.profileHudEl.textContent = [
+        `PROFILE | ${this.activeMap.id.toUpperCase()} | ${this.quality.toUpperCase()} | ${w}x${h} (dpr ${dpr})`,
+        `FPS: ${curFps.toFixed(1)} (avg ${avgFps.toFixed(1)} / min ${minFps.toFixed(1)})`,
+        `Frame Time: ${frameMs.toFixed(1)} ms (avg ${avgMs.toFixed(1)} / worst ${this.profileWorstMs.toFixed(1)} ms)`,
+        `Calls: ${calls} | Tris: ${tris.toLocaleString()} | Track t: ${tStr} (${Math.round(pos.x)}, ${Math.round(pos.z)})`,
+      ].join('\n');
+    }
+  }
+
+  private async runFullLapBenchmark() {
+    if (!this.profileHudEl || !this.track) return;
+    this.profileHudEl.textContent = 'Full-lap benchmark: warming up 3.5s...';
+    await new Promise((r) => setTimeout(r, 3500));
+    if (this.disposed) return;
+
+    this.lapBenchActive = true;
+    const segments = 24;
+    const results: {
+      t: number;
+      x: number;
+      z: number;
+      avgFps: number;
+      minFps: number;
+      avgMs: number;
+      worstMs: number;
+      calls: number;
+      tris: number;
+    }[] = [];
+
+    for (let i = 0; i < segments; i++) {
+      if (this.disposed) return;
+      const t = i / segments;
+      this.lapBenchT = t;
+      const pt = this.track.curve.getPointAt(t);
+      this.profileHudEl.textContent = `Full-lap benchmark: segment ${i + 1}/${segments} (t=${t.toFixed(2)})...`;
+
+      // Wait 250ms for LOD update to settle at this spot
+      await new Promise((r) => setTimeout(r, 260));
+      let frames = 0;
+      let worstMs = 0;
+      let last = performance.now();
+      const t0 = last;
+      await new Promise<void>((res) => {
+        const tick = () => {
+          const cur = performance.now();
+          const dtMs = cur - last;
+          last = cur;
+          frames++;
+          if (frames > 2 && dtMs > worstMs) worstMs = dtMs;
+          if (cur - t0 >= 850) res();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      const elapsed = performance.now() - t0;
+      const avgMs = elapsed / Math.max(1, frames);
+      const calls = this.renderer.info.render.calls;
+      const tris = this.renderer.info.render.triangles;
+      results.push({
+        t: +t.toFixed(2),
+        x: Math.round(pt.x),
+        z: Math.round(pt.z),
+        avgFps: +(1000 / Math.max(0.5, avgMs)).toFixed(1),
+        minFps: +(1000 / Math.max(0.5, worstMs || avgMs)).toFixed(1),
+        avgMs: +avgMs.toFixed(2),
+        worstMs: +(worstMs || avgMs).toFixed(2),
+        calls,
+        tris,
+      });
+    }
+
+    this.lapBenchActive = false;
+    this.lapBenchDone = true;
+
+    const lapAvgMs = results.reduce((s, r) => s + r.avgMs, 0) / results.length;
+    const lapAvgFps = 1000 / lapAvgMs;
+    const lowestSegFps = Math.min(...results.map((r) => r.avgFps));
+    const lowestFrameFps = Math.min(...results.map((r) => r.minFps));
+    const maxWorstMs = Math.max(...results.map((r) => r.worstMs));
+    const avgCalls = Math.round(results.reduce((s, r) => s + r.calls, 0) / results.length);
+    const peakCalls = Math.max(...results.map((r) => r.calls));
+    const avgTris = Math.round(results.reduce((s, r) => s + r.tris, 0) / results.length);
+    const peakTris = Math.max(...results.map((r) => r.tris));
+
+    const worstSpots = [...results].sort((a, b) => b.avgMs - a.avgMs).slice(0, 5);
+    const w = this.renderer.domElement.width;
+    const h = this.renderer.domElement.height;
+
+    const lines = [
+      `LAP BENCH DONE | ${this.activeMap.id.toUpperCase()} | ${this.quality.toUpperCase()} | ${w}x${h}`,
+      `Avg FPS: ${lapAvgFps.toFixed(1)} (${lapAvgMs.toFixed(1)} ms) | Lowest Spot: ${lowestSegFps.toFixed(1)} FPS (min frame ${lowestFrameFps.toFixed(1)} FPS / ${maxWorstMs.toFixed(1)} ms)`,
+      `Calls: avg ${avgCalls} / peak ${peakCalls} | Tris: avg ${avgTris.toLocaleString()} / peak ${peakTris.toLocaleString()}`,
+      'Top 5 Worst Spots on Track:',
+      '  t   |   pos (x, z)  |  FPS  |   ms  | Calls |     Tris',
+      '------+---------------+-------+-------+-------+----------',
+      ...worstSpots.map(
+        (r) =>
+          `${r.t.toFixed(2).padStart(5)} | (${String(r.x).padStart(4)}, ${String(r.z).padStart(4)}) | ${String(r.avgFps).padStart(5)} | ${String(r.avgMs).padStart(5)} | ${String(r.calls).padStart(5)} | ${String(r.tris).padStart(9)}`
+      ),
+    ];
+    this.profileHudEl.textContent = lines.join('\n');
+    console.log('[LAP_BENCH]', JSON.stringify({ lapAvgFps, lapAvgMs, lowestSegFps, lowestFrameFps, avgCalls, peakCalls, avgTris, peakTris, worstSpots, results }));
+  }
 
   private updateSimulation(dt: number) {
     const fixedStep = 1 / 60;
@@ -1488,6 +1668,10 @@ export class DesertRacingEngine {
     this.composer?.dispose();
     disposeKTX2Loader();
     this.renderer?.dispose();
+    if (this.profileHudEl && this.profileHudEl.parentNode) {
+      this.profileHudEl.parentNode.removeChild(this.profileHudEl);
+      this.profileHudEl = null;
+    }
     if (this.renderer?.domElement && this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
