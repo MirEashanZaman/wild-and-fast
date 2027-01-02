@@ -1022,7 +1022,14 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   buildingLod1Mesh.count = 0;
   buildingsGroup.add(buildingLod1Mesh);
 
-  const BUILDING_LOD_DIST_SQ = 105 * 105;
+  const BUILDING_LOD_DIST_SQ = 90 * 90;
+  interface CulledPropGroup {
+    entries: { x: number; z: number; matrix: THREE.Matrix4 }[];
+    meshes: THREE.InstancedMesh[];
+    maxDistSq: number;
+  }
+  const culledPropGroups: CulledPropGroup[] = [];
+
   const updateBuildingLods = (cx: number, cz: number) => {
     let farIdx = 0;
     for (let g = 0; g < buildingLodGroups.length; g++) {
@@ -1049,6 +1056,28 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     }
     buildingLod1Mesh.count = farIdx;
     buildingLod1Mesh.instanceMatrix.needsUpdate = true;
+
+    // Distance-cull high-poly roadside props (street lamps, barriers, oak trees) beyond night visibility
+    for (let g = 0; g < culledPropGroups.length; g++) {
+      const pgrp = culledPropGroups[g];
+      if (pgrp.meshes.length === 0) continue;
+      let visIdx = 0;
+      for (let i = 0; i < pgrp.entries.length; i++) {
+        const e = pgrp.entries[i];
+        const dx = e.x - cx;
+        const dz = e.z - cz;
+        if (dx * dx + dz * dz < pgrp.maxDistSq) {
+          for (let m = 0; m < pgrp.meshes.length; m++) {
+            pgrp.meshes[m].setMatrixAt(visIdx, e.matrix);
+          }
+          visIdx++;
+        }
+      }
+      for (let m = 0; m < pgrp.meshes.length; m++) {
+        pgrp.meshes[m].count = visIdx;
+        pgrp.meshes[m].instanceMatrix.needsUpdate = true;
+      }
+    }
   };
 
   const mountLodBuilding = (url: string, entries: BuildingLodEntry[], targetHeight: number) => {
@@ -1300,8 +1329,18 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     poolInst.instanceMatrix.needsUpdate = true;
     group.add(poolInst);
   }
-  // Realistic instanced Cast-Iron Street Lamps (Poly Haven CC0, Meshopt + WebP)
+  // Realistic instanced Cast-Iron Street Lamps (Poly Haven CC0, distance-culled beyond 145m)
   if (poleMats.length > 0) {
+    const tmpPos = new THREE.Vector3();
+    const lampGroup: CulledPropGroup = {
+      entries: poleMats.map((matrix) => {
+        tmpPos.setFromMatrixPosition(matrix);
+        return { x: tmpPos.x, z: tmpPos.z, matrix };
+      }),
+      meshes: [],
+      maxDistSq: 145 * 145,
+    };
+    culledPropGroups.push(lampGroup);
     mountInstancedGLBProp(
       '/assets/props/street_lamp.glb',
       group,
@@ -1311,13 +1350,28 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
         castShadow: false,
         receiveShadow: false,
         emissiveBoost: 1.8,
+        onMounted: (meshes) => {
+          lampGroup.meshes = meshes;
+          const startPt = curve.getPointAt(0);
+          updateBuildingLods(startPt.x, startPt.z);
+        },
       },
       () => disposed,
       own
     );
   }
-  // Realistic instanced Concrete Road Barriers (Poly Haven CC0, Meshopt + WebP)
+  // Realistic instanced Concrete Road Barriers (Poly Haven CC0, distance-culled beyond 130m)
   if (barrierMats.length > 0) {
+    const tmpPos = new THREE.Vector3();
+    const barrierGroup: CulledPropGroup = {
+      entries: barrierMats.map((matrix) => {
+        tmpPos.setFromMatrixPosition(matrix);
+        return { x: tmpPos.x, z: tmpPos.z, matrix };
+      }),
+      meshes: [],
+      maxDistSq: 130 * 130,
+    };
+    culledPropGroups.push(barrierGroup);
     mountInstancedGLBProp(
       '/assets/props/concrete_barrier.glb',
       group,
@@ -1326,6 +1380,11 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
         targetHeight: 1.35,
         castShadow: false,
         receiveShadow: true,
+        onMounted: (meshes) => {
+          barrierGroup.meshes = meshes;
+          const startPt = curve.getPointAt(0);
+          updateBuildingLods(startPt.x, startPt.z);
+        },
       },
       () => disposed,
       own
@@ -1406,6 +1465,16 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     ctx.addCylinderCollider(tp.x, ty + 2.6 * s, tp.z, 2.6 * s, 0.46 * s, 'tree');
   }
   if (boulevardTreeMats.length > 0) {
+    const tmpPos = new THREE.Vector3();
+    const treeGroup: CulledPropGroup = {
+      entries: boulevardTreeMats.map((matrix) => {
+        tmpPos.setFromMatrixPosition(matrix);
+        return { x: tmpPos.x, z: tmpPos.z, matrix };
+      }),
+      meshes: [],
+      maxDistSq: 145 * 145,
+    };
+    culledPropGroups.push(treeGroup);
     mountInstancedGLBProp(
       '/assets/props/oak_tree.glb',
       group,
@@ -1415,6 +1484,11 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
         castShadow: false,
         receiveShadow: false,
         foliageSssColor: '#38bdf8',
+        onMounted: (meshes) => {
+          treeGroup.meshes = meshes;
+          const startPt = curve.getPointAt(0);
+          updateBuildingLods(startPt.x, startPt.z);
+        },
       },
       () => disposed,
       own
