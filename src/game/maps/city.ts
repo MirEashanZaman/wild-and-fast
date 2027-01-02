@@ -204,8 +204,8 @@ export const CITY_MAP_CONFIG: MapConfig = {
     surfaceZones: buildCityWetZones(),
   },
   sky: {
-    hdriUrl: '/assets/hdri/shanghai_bund_1k.hdr',
-    backgroundIntensity: 0.85,
+    hdriUrl: '/assets/hdri/modern_buildings_night_1k.hdr',
+    backgroundIntensity: 0.48,
     fogColor: '#0b0f17',
     fogDensity: 0.0018,
     envIntensity: { low: 0.55, medium: 0.72, high: 0.82 },
