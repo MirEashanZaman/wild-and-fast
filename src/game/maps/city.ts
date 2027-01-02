@@ -198,13 +198,14 @@ function createPhotoscannedCityRoadMaterial(): {
   material: THREE.MeshStandardMaterial;
   dispose: () => void;
 } {
+  // Neutral white tint + low dielectric metalness (0.04) so dark charcoal asphalt_02_diff stays clearly visible dark gray!
   const mat = new THREE.MeshStandardMaterial({
-    color: '#545e6e',
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughness: 0.72,
-    aoMapIntensity: 0.88,
-    metalness: 0.14,
-    envMapIntensity: 2.2,
+    color: '#ffffff',
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughness: 0.70,
+    aoMapIntensity: 0.55,
+    metalness: 0.04,
+    envMapIntensity: 1.85,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -253,8 +254,9 @@ function createPhotoscannedCityRoadMaterial(): {
         '#include <map_fragment>',
         `#include <map_fragment>
         float roadPuddle = computePuddleMask(vWetRoadWorldPos.xz);
-        // Standing rain puddles darken porous wet asphalt noticeably
-        diffuseColor.rgb *= mix(0.86, 0.54, roadPuddle);`
+        // Lift dark charcoal scan into clearly readable dark-gray asphalt (~0.20 sRGB), slightly darker inside puddles
+        diffuseColor.rgb = diffuseColor.rgb * 1.65 + vec3(0.032, 0.036, 0.042);
+        diffuseColor.rgb *= mix(1.0, 0.72, roadPuddle);`
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -895,10 +897,47 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     return true;
   };
 
-  const shopMats: THREE.Matrix4[] = [];
-  const apartmentMats: THREE.Matrix4[] = [];
-  const officeMats: THREE.Matrix4[] = [];
-  const lowriseMats: THREE.Matrix4[] = [];
+  interface BuildingLodEntry {
+    x: number;
+    z: number;
+    lod0Matrix: THREE.Matrix4;
+    lod1Matrix: THREE.Matrix4;
+  }
+  interface BuildingLodGroup {
+    entries: BuildingLodEntry[];
+    meshes: THREE.InstancedMesh[];
+  }
+  const shopEntries: BuildingLodEntry[] = [];
+  const apartmentEntries: BuildingLodEntry[] = [];
+  const officeEntries: BuildingLodEntry[] = [];
+  const lowriseEntries: BuildingLodEntry[] = [];
+
+  const pushLodEntry = (
+    list: BuildingLodEntry[],
+    bx: number,
+    by: number,
+    bz: number,
+    yaw: number,
+    scale: number,
+    boxW: number,
+    boxH: number,
+    boxD: number
+  ) => {
+    dummy.position.set(bx, by, bz);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.setScalar(scale);
+    dummy.updateMatrix();
+    const lod0Matrix = dummy.matrix.clone();
+
+    // Cheap 12-tri LOD1 silhouette box matching exact building dimensions for distant views (>= 155m)
+    dummy.position.set(bx, by + boxH * 0.5, bz);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(boxW, boxH, boxD);
+    dummy.updateMatrix();
+    const lod1Matrix = dummy.matrix.clone();
+
+    list.push({ x: bx, z: bz, lod0Matrix, lod1Matrix });
+  };
 
   // 1a. Place street-level commercial shops & mid-rise apartments facing the track along key straights
   for (let i = 0; i < 48; i++) {
@@ -910,7 +949,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const side = i % 2 === 0 ? 1 : -1;
     const yaw = Math.atan2(tan.x, tan.z) + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
 
-    const isShop = i % 3 !== 0 && shopMats.length < 18;
+    const isShop = i % 3 !== 0 && shopEntries.length < 18;
     const s = 0.88 + seededRand() * 0.24;
     const halfW = (isShop ? 5.4 : 11.5) * s;
     const halfD = (isShop ? 4.8 : 7.8) * s;
@@ -921,15 +960,11 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     if (!isFootprintClear(bx, bz, halfW, halfD, yaw, 5.5)) continue;
 
     const by = sampleGroundHeight(bx, bz) - 0.15;
-    dummy.position.set(bx, by, bz);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.setScalar(s);
-    dummy.updateMatrix();
     if (isShop) {
-      shopMats.push(dummy.matrix.clone());
+      pushLodEntry(shopEntries, bx, by, bz, yaw, s, halfW * 1.9, 14.0 * s, halfD * 1.9);
       addBoxCollider(bx, by + 7 * s, bz, halfW, 7 * s, halfD, yaw, 'building');
-    } else if (apartmentMats.length < 12) {
-      apartmentMats.push(dummy.matrix.clone());
+    } else if (apartmentEntries.length < 12) {
+      pushLodEntry(apartmentEntries, bx, by, bz, yaw, s, halfW * 1.9, 20.0 * s, halfD * 1.9);
       addBoxCollider(bx, by + 10 * s, bz, halfW, 10 * s, halfD, yaw, 'building');
     } else {
       continue;
@@ -939,12 +974,12 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
 
   // 1b. Fill mid-ground blocks with Corporate Office Towers & Low-Rise Urban Buildings fading into the skyline
   for (let i = 0; i < 220; i++) {
-    if (officeMats.length >= 10 && lowriseMats.length >= 22) break;
+    if (officeEntries.length >= 10 && lowriseEntries.length >= 22) break;
     const bx = centerX + (seededRand() - 0.5) * 560;
     const bz = centerZ + (seededRand() - 0.5) * 520;
     const yaw = Math.floor(seededRand() * 4) * (Math.PI / 2);
 
-    const pickOffice = officeMats.length < 10 && seededRand() < 0.36;
+    const pickOffice = officeEntries.length < 10 && seededRand() < 0.36;
     const s = pickOffice ? 0.85 + seededRand() * 0.35 : 0.8 + seededRand() * 0.45;
     const halfW = (pickOffice ? 7.8 : 7.0) * s;
     const halfD = (pickOffice ? 12.2 : 10.8) * s;
@@ -952,61 +987,94 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     if (!isFootprintClear(bx, bz, halfW, halfD, yaw, 8.5)) continue;
 
     const by = sampleGroundHeight(bx, bz) - 0.2;
-    dummy.position.set(bx, by, bz);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.setScalar(s);
-    dummy.updateMatrix();
-
     if (pickOffice) {
-      officeMats.push(dummy.matrix.clone());
+      pushLodEntry(officeEntries, bx, by, bz, yaw, s, halfW * 1.9, 52.0 * s, halfD * 1.9);
       addBoxCollider(bx, by + 26 * s, bz, halfW, 26 * s, halfD, yaw, 'building');
-    } else if (lowriseMats.length < 22) {
-      lowriseMats.push(dummy.matrix.clone());
+    } else if (lowriseEntries.length < 22) {
+      pushLodEntry(lowriseEntries, bx, by, bz, yaw, s, halfW * 1.9, 18.0 * s, halfD * 1.9);
       addBoxCollider(bx, by + 9 * s, bz, halfW, 9 * s, halfD, yaw, 'building');
     }
     placedBuildings.push({ x: bx, z: bz, r: Math.hypot(halfW, halfD) });
   }
 
-  if (shopMats.length > 0) {
+  const buildingLodGroups: BuildingLodGroup[] = [];
+  const totalLodBuildings =
+    shopEntries.length + apartmentEntries.length + officeEntries.length + lowriseEntries.length;
+
+  // Single 1-draw-call instanced LOD1 silhouette mesh for all distant buildings (>= 155m, castShadow: false)
+  const buildingLod1Mat = own(new THREE.MeshStandardMaterial({
+    color: '#253040',
+    roughness: 0.85,
+    metalness: 0.15,
+    envMapIntensity: 0.35,
+  }));
+  const buildingLod1Mesh = new THREE.InstancedMesh(
+    unitBox,
+    buildingLod1Mat,
+    Math.max(1, totalLodBuildings)
+  );
+  buildingLod1Mesh.frustumCulled = false;
+  buildingLod1Mesh.castShadow = false;
+  buildingLod1Mesh.receiveShadow = false;
+  buildingLod1Mesh.count = 0;
+  group.add(buildingLod1Mesh);
+
+  const BUILDING_LOD_DIST_SQ = 155 * 155;
+  const updateBuildingLods = (cx: number, cz: number) => {
+    let farIdx = 0;
+    for (let g = 0; g < buildingLodGroups.length; g++) {
+      const grp = buildingLodGroups[g];
+      if (grp.meshes.length === 0) continue;
+      let nearIdx = 0;
+      for (let i = 0; i < grp.entries.length; i++) {
+        const e = grp.entries[i];
+        const dx = e.x - cx;
+        const dz = e.z - cz;
+        if (dx * dx + dz * dz < BUILDING_LOD_DIST_SQ) {
+          for (let m = 0; m < grp.meshes.length; m++) {
+            grp.meshes[m].setMatrixAt(nearIdx, e.lod0Matrix);
+          }
+          nearIdx++;
+        } else {
+          buildingLod1Mesh.setMatrixAt(farIdx++, e.lod1Matrix);
+        }
+      }
+      for (let m = 0; m < grp.meshes.length; m++) {
+        grp.meshes[m].count = nearIdx;
+        grp.meshes[m].instanceMatrix.needsUpdate = true;
+      }
+    }
+    buildingLod1Mesh.count = farIdx;
+    buildingLod1Mesh.instanceMatrix.needsUpdate = true;
+  };
+
+  const mountLodBuilding = (url: string, entries: BuildingLodEntry[], targetHeight: number) => {
+    if (entries.length === 0) return;
+    const grp: BuildingLodGroup = { entries, meshes: [] };
+    buildingLodGroups.push(grp);
     mountInstancedGLBProp(
-      '/assets/props/city_shop.glb',
+      url,
       group,
-      shopMats,
-      { targetHeight: 14.0, castShadow: false, receiveShadow: true },
+      entries.map((e) => e.lod0Matrix),
+      {
+        targetHeight,
+        castShadow: false,
+        receiveShadow: true,
+        onMounted: (meshes) => {
+          grp.meshes = meshes;
+          const startPt = curve.getPointAt(0);
+          updateBuildingLods(startPt.x, startPt.z);
+        },
+      },
       () => disposed,
       own
     );
-  }
-  if (apartmentMats.length > 0) {
-    mountInstancedGLBProp(
-      '/assets/props/city_apartment.glb',
-      group,
-      apartmentMats,
-      { targetHeight: 20.0, castShadow: false, receiveShadow: true },
-      () => disposed,
-      own
-    );
-  }
-  if (officeMats.length > 0) {
-    mountInstancedGLBProp(
-      '/assets/props/city_office.glb',
-      group,
-      officeMats,
-      { targetHeight: 52.0, castShadow: false, receiveShadow: true },
-      () => disposed,
-      own
-    );
-  }
-  if (lowriseMats.length > 0) {
-    mountInstancedGLBProp(
-      '/assets/props/city_lowrise.glb',
-      group,
-      lowriseMats,
-      { targetHeight: 18.0, castShadow: false, receiveShadow: true },
-      () => disposed,
-      own
-    );
-  }
+  };
+
+  mountLodBuilding('/assets/props/city_shop.glb', shopEntries, 14.0);
+  mountLodBuilding('/assets/props/city_apartment.glb', apartmentEntries, 20.0);
+  mountLodBuilding('/assets/props/city_office.glb', officeEntries, 52.0);
+  mountLodBuilding('/assets/props/city_lowrise.glb', lowriseEntries, 18.0);
 
   // Distant Outer Harbor Skyline Ring (city_buildings.glb is 188m wide — keep strictly >=165m outside track!)
   const skylineRingMats: THREE.Matrix4[] = [];
@@ -1374,6 +1442,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   }
 
   let planarEnabled = true;
+  let lastLodSec = -1;
   const BASIN_REFLECT_DIST_SQ = 125 * 125;
 
   return {
@@ -1386,8 +1455,13 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => {
       basinCausticsMat.uniforms.uTime.value = timeSec;
       shaftMat.uniforms.uTime.value = timeSec;
-      // Proximity-gate the expensive second-pass Reflector mirror so it only renders when near the harbor basin
       if (cameraPos) {
+        // Update 2-tier building LOD every 0.25s (keeps HIGH FPS 50+!)
+        if (timeSec - lastLodSec >= 0.25) {
+          lastLodSec = timeSec;
+          updateBuildingLods(cameraPos.x, cameraPos.z);
+        }
+        // Proximity-gate the expensive second-pass Reflector mirror so it only renders when near the harbor basin
         const dx = cameraPos.x - basinX;
         const dz = cameraPos.z - basinZ;
         const showMirror = planarEnabled && dx * dx + dz * dz < BASIN_REFLECT_DIST_SQ;
