@@ -388,6 +388,216 @@ export const CITY_MAP_CONFIG: MapConfig = {
 };
 
 /**
+ * Tiling Architectural Facade Texture + Matching Emissive Window Map:
+ * - Physical scale: 12m x 12m tile (4 bays wide x 4 floors tall = 3.0m per floor!)
+ * - Dark gray-blue concrete/composite wall (#2e3c50, NOT pure black)
+ * - Recessed multi-pane windows with mullions, spandrel ledges, and ~30% randomized warm/cool lit interiors
+ */
+function createArchitecturalFacadeTextures(seedOffset: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const cols = 4; // 4 bays per 12m = 3.0m bay width
+  const rows = 4; // 4 floors per 12m = 3.0m per floor
+  const cellW = size / cols;
+  const cellH = size / rows;
+
+  const colC = document.createElement('canvas');
+  colC.width = size;
+  colC.height = size;
+  const ctx = colC.getContext('2d')!;
+
+  const rC = document.createElement('canvas');
+  rC.width = size;
+  rC.height = size;
+  const rCtx = rC.getContext('2d')!;
+
+  const emC = document.createElement('canvas');
+  emC.width = size;
+  emC.height = size;
+  const emCtx = emC.getContext('2d')!;
+
+  // Dark gray-blue architectural cladding (NOT pure black)
+  ctx.fillStyle = '#314054';
+  ctx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#c4c4c4'; // matte masonry/cladding
+  rCtx.fillRect(0, 0, size, size);
+  emCtx.fillStyle = '#000000';
+  emCtx.fillRect(0, 0, size, size);
+
+  const rand = mulberry32(8191 + seedOffset * 257);
+
+  // Subtle vertical cladding seams & floor spandrel bands
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * cellH;
+    // Horizontal concrete spandrel band between floors
+    ctx.fillStyle = '#263345';
+    ctx.fillRect(0, y0, size, 22);
+    ctx.fillStyle = '#3d4f66'; // crisp ledge highlight
+    ctx.fillRect(0, y0 + 22, size, 4);
+
+    for (let c = 0; c < cols; c++) {
+      const x0 = c * cellW;
+      // Subtle vertical concrete pilaster shadow
+      ctx.fillStyle = '#283648';
+      ctx.fillRect(x0, y0, 12, cellH);
+
+      // Recessed architectural double-pane window opening
+      const wx = x0 + 18;
+      const wy = y0 + 30;
+      const ww = cellW - 36;
+      const wh = cellH - 42;
+
+      // Dark anodized window frame
+      ctx.fillStyle = '#1b2432';
+      ctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+
+      // Reflective dark slate-blue glass
+      ctx.fillStyle = '#162233';
+      ctx.fillRect(wx, wy, ww, wh);
+      rCtx.fillStyle = '#262626'; // glossy glass
+      rCtx.fillRect(wx, wy, ww, wh);
+
+      // Center vertical mullion bar
+      ctx.fillStyle = '#243142';
+      ctx.fillRect(wx + Math.floor(ww * 0.5) - 2, wy, 4, wh);
+
+      // ~30% randomized lit interiors (warm tungsten & cool office light)
+      if (rand() < 0.30) {
+        const tone = rand();
+        let hex = '#f5ca82';
+        if (tone < 0.35) hex = '#b8d8f4';
+        else if (tone < 0.58) hex = '#ebe4d6';
+        else hex = '#e8b36d';
+
+        const lum = 0.55 + rand() * 0.45;
+        emCtx.globalAlpha = lum;
+        const grad = emCtx.createLinearGradient(wx, wy, wx, wy + wh);
+        grad.addColorStop(0, hex);
+        grad.addColorStop(0.62, hex);
+        grad.addColorStop(1, '#222d3d');
+        emCtx.fillStyle = grad;
+        emCtx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+        emCtx.globalAlpha = 1.0;
+
+        // Keep center mullion & subtle interior blinds dark over the emissive window
+        emCtx.fillStyle = '#000000';
+        emCtx.fillRect(wx + Math.floor(ww * 0.5) - 2, wy, 4, wh);
+        emCtx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        emCtx.fillRect(wx + 2, wy + Math.floor(wh * 0.68), ww - 4, Math.floor(wh * 0.32));
+      }
+    }
+  }
+
+  const setup = (c: HTMLCanvasElement, isColor: boolean) => {
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    return t;
+  };
+  return {
+    map: setup(colC, true),
+    roughnessMap: setup(rC, false),
+    emissiveMap: setup(emC, true),
+  };
+}
+
+/** Lit ground-floor shopfront & entrance lobby texture (4.2m tall street-level retail bays) */
+function createShopfrontTextures(): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const w = 512;
+  const h = 192;
+  const colC = document.createElement('canvas');
+  colC.width = w;
+  colC.height = h;
+  const ctx = colC.getContext('2d')!;
+
+  const rC = document.createElement('canvas');
+  rC.width = w;
+  rC.height = h;
+  const rCtx = rC.getContext('2d')!;
+
+  const emC = document.createElement('canvas');
+  emC.width = w;
+  emC.height = h;
+  const emCtx = emC.getContext('2d')!;
+
+  // Dark gray-blue stone/concrete ground-floor piers & cornice
+  ctx.fillStyle = '#2c394b';
+  ctx.fillRect(0, 0, w, h);
+  rCtx.fillStyle = '#bcbcbc';
+  rCtx.fillRect(0, 0, w, h);
+  emCtx.fillStyle = '#000000';
+  emCtx.fillRect(0, 0, w, h);
+
+  // Upper storefront fascia cornice band
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(0, 0, w, 34);
+
+  const bays = 4;
+  const bayW = w / bays;
+  const warmTones = ['#f6cb86', '#f2d9b1', '#cfe6f7', '#f0bf78'];
+
+  for (let b = 0; b < bays; b++) {
+    const bx = b * bayW + 14;
+    const bw = bayW - 28;
+    const isDoor = b === 1;
+    const wy = isDoor ? 46 : 44;
+    const wh = isDoor ? h - 48 : h - 64;
+
+    // Glass storefront / recessed lobby entrance
+    ctx.fillStyle = '#182433';
+    ctx.fillRect(bx, wy, bw, wh);
+    rCtx.fillStyle = '#1c1c1c';
+    rCtx.fillRect(bx, wy, bw, wh);
+
+    // Warm inviting interior glow
+    const grad = emCtx.createLinearGradient(bx, wy, bx, wy + wh);
+    grad.addColorStop(0, warmTones[b % warmTones.length]);
+    grad.addColorStop(0.75, warmTones[b % warmTones.length]);
+    grad.addColorStop(1, '#3b332b');
+    emCtx.fillStyle = grad;
+    emCtx.fillRect(bx + 3, wy + 3, bw - 6, wh - 6);
+
+    // Door frame or display mullions
+    emCtx.fillStyle = '#000000';
+    if (isDoor) {
+      emCtx.fillRect(bx + Math.floor(bw * 0.5) - 2, wy, 4, wh);
+    } else {
+      emCtx.fillRect(bx + Math.floor(bw * 0.33), wy, 3, wh);
+      emCtx.fillRect(bx + Math.floor(bw * 0.66), wy, 3, wh);
+    }
+
+    // Subtle illuminated storefront sign strip above bay
+    emCtx.fillStyle = b % 2 === 0 ? '#d8e6f5' : '#f5cf93';
+    emCtx.fillRect(bx + 8, 12, bw - 16, 10);
+  }
+
+  const setup = (c: HTMLCanvasElement, isColor: boolean) => {
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.anisotropy = 8;
+    if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+    return t;
+  };
+  return {
+    map: setup(colC, true),
+    roughnessMap: setup(rC, false),
+    emissiveMap: setup(emC, true),
+  };
+}
+
+/**
  * High-detail PBR Architectural Glass & Steel Skyscraper Curtain-Wall Textures:
  * - Dark anodized aluminum mullions + brushed concrete floor spandrels
  * - Glossy reflective architectural glass panes (low roughness ~0.12) reflecting the night HDRI
@@ -638,6 +848,163 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const walkMesh = new THREE.Mesh(walkGeo, walkMat);
     walkMesh.receiveShadow = true;
     group.add(walkMesh);
+  }
+
+  // 0.5 PROTOTYPE HERO BUILDING (Placed right beside Start Straight for inspection before rolling out city-wide!)
+  {
+    const protoT = 0.036;
+    const pt = curve.getPointAt(protoT);
+    const tan = curve.getTangentAt(protoT).normalize();
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const yaw = Math.atan2(tan.x, tan.z);
+
+    const baseW = 20;
+    const baseD = 16;
+    const groundH = 4.2;
+    const midH = 24.0; // 8 floors x 3.0m
+    const topW = 14;
+    const topD = 12;
+    const topH = 15.0; // 5 floors x 3.0m
+
+    const bx = pt.x + right.x * (roadHalfWidth + 4.5 + baseW * 0.5);
+    const bz = pt.z + right.z * (roadHalfWidth + 4.5 + baseW * 0.5);
+    const by = sampleGroundHeight(bx, bz) - 0.1;
+
+    const protoGroup = new THREE.Group();
+    protoGroup.position.set(bx, by, bz);
+    protoGroup.rotation.y = yaw;
+
+    // World-scale 3.0m-per-floor architectural facade material (dark gray-blue + matching emissive window map)
+    const facTex = createArchitecturalFacadeTextures(1);
+    own(facTex.map);
+    own(facTex.roughnessMap);
+    own(facTex.emissiveMap);
+    const facadeMat = own(new THREE.MeshStandardMaterial({
+      color: '#b8c4d4',
+      map: facTex.map,
+      roughnessMap: facTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.32,
+      envMapIntensity: 1.35,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: facTex.emissiveMap,
+      emissiveIntensity: 0.55,
+    }));
+
+    // Helper: creates a box whose side UVs are mapped in real meters (12m = 4 floors of 3.0m!)
+    const makeWorldUvBox = (w: number, h: number, d: number, tileMeters = 12.0) => {
+      const geo = own(new THREE.BoxGeometry(w, h, d));
+      const pos = geo.attributes.position;
+      const nor = geo.attributes.normal;
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const nx = Math.abs(nor.getX(i));
+        const ny = Math.abs(nor.getY(i));
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        if (ny > 0.5) {
+          uv.setXY(i, x / tileMeters, z / tileMeters);
+        } else if (nx > 0.5) {
+          uv.setXY(i, (z + d * 0.5) / tileMeters, (y + h * 0.5) / tileMeters);
+        } else {
+          uv.setXY(i, (x + w * 0.5) / tileMeters, (y + h * 0.5) / tileMeters);
+        }
+      }
+      uv.needsUpdate = true;
+      return geo;
+    };
+
+    const trimMat = own(new THREE.MeshStandardMaterial({
+      color: '#253142',
+      roughness: 0.68,
+      metalness: 0.35,
+    }));
+
+    // 1) Lit Ground Floor: Shopfronts & Entrances (0m -> 4.2m)
+    const shopTex = createShopfrontTextures();
+    own(shopTex.map);
+    own(shopTex.roughnessMap);
+    own(shopTex.emissiveMap);
+    const shopMat = own(new THREE.MeshStandardMaterial({
+      color: '#cbd5e1',
+      map: shopTex.map,
+      roughnessMap: shopTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.25,
+      envMapIntensity: 1.25,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: shopTex.emissiveMap,
+      emissiveIntensity: 0.62,
+    }));
+    const shopGeo = makeWorldUvBox(baseW, groundH, baseD, 14.0);
+    // Keep vertical UV 0..1 on ground floor shopfront
+    {
+      const pos = shopGeo.attributes.position;
+      const nor = shopGeo.attributes.normal;
+      const uv = shopGeo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        if (Math.abs(nor.getY(i)) < 0.5) {
+          uv.setY(i, (pos.getY(i) + groundH * 0.5) / groundH);
+        }
+      }
+      uv.needsUpdate = true;
+    }
+    const groundMesh = new THREE.Mesh(shopGeo, shopMat);
+    groundMesh.position.y = groundH * 0.5;
+    groundMesh.receiveShadow = true;
+    protoGroup.add(groundMesh);
+
+    // Cantilevered dark-metal storefront awning ledge
+    const awningMesh = new THREE.Mesh(own(new THREE.BoxGeometry(baseW + 1.1, 0.32, baseD + 1.1)), trimMat);
+    awningMesh.position.y = groundH + 0.05;
+    protoGroup.add(awningMesh);
+
+    // 2) Main Mid-Rise Body (8 floors @ 3.0m = 24m)
+    const midMesh = new THREE.Mesh(makeWorldUvBox(baseW, midH, baseD, 12.0), facadeMat);
+    midMesh.position.y = groundH + midH * 0.5;
+    midMesh.receiveShadow = true;
+    protoGroup.add(midMesh);
+
+    // Mid-level setback parapet ledge
+    const ledge1 = new THREE.Mesh(own(new THREE.BoxGeometry(baseW + 0.6, 0.55, baseD + 0.6)), trimMat);
+    ledge1.position.y = groundH + midH + 0.2;
+    protoGroup.add(ledge1);
+
+    // 3) Upper Stepped Setback Tower (5 floors @ 3.0m = 15m)
+    const topMesh = new THREE.Mesh(makeWorldUvBox(topW, topH, topD, 12.0), facadeMat);
+    topMesh.position.set(1.2, groundH + midH + topH * 0.5, 0);
+    topMesh.receiveShadow = true;
+    protoGroup.add(topMesh);
+
+    // 4) Roof Details: Parapet rim, elevator penthouse, twin HVAC units, and aviation mast
+    const roofY = groundH + midH + topH;
+    const roofCap = new THREE.Mesh(own(new THREE.BoxGeometry(topW + 0.5, 0.6, topD + 0.5)), trimMat);
+    roofCap.position.set(1.2, roofY + 0.3, 0);
+    protoGroup.add(roofCap);
+
+    const penthouse = new THREE.Mesh(own(new THREE.BoxGeometry(5.5, 3.2, 4.8)), trimMat);
+    penthouse.position.set(0.5, roofY + 1.8, -1.2);
+    protoGroup.add(penthouse);
+
+    const hvacGeo = own(new THREE.BoxGeometry(2.2, 1.3, 1.8));
+    const hvac1 = new THREE.Mesh(hvacGeo, trimMat);
+    hvac1.position.set(4.2, roofY + 0.9, 2.4);
+    const hvac2 = new THREE.Mesh(hvacGeo, trimMat);
+    hvac2.position.set(1.4, roofY + 0.9, 2.4);
+    protoGroup.add(hvac1, hvac2);
+
+    const mast = new THREE.Mesh(own(new THREE.CylinderGeometry(0.06, 0.11, 7.5, 6)), trimMat);
+    mast.position.set(0.5, roofY + 7.0, -1.2);
+    protoGroup.add(mast);
+
+    const beaconMat = own(new THREE.MeshBasicMaterial({ color: new THREE.Color('#ef4444').multiplyScalar(1.6) }));
+    const beacon = new THREE.Mesh(own(new THREE.SphereGeometry(0.18, 8, 8)), beaconMat);
+    beacon.position.set(0.5, roofY + 10.8, -1.2);
+    protoGroup.add(beacon);
+
+    group.add(protoGroup);
+    addBoxCollider(bx, by + (groundH + midH) * 0.5, bz, baseW * 0.5, (groundH + midH) * 0.5, baseD * 0.5, yaw, 'building');
   }
 
   // 1. Realistic PBR Glass & Steel Roadside Skyscrapers (strict 4-corner road clearance check!)
