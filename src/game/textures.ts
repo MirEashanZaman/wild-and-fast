@@ -434,6 +434,44 @@ export function createAlpineSkyDome(): THREE.Mesh {
   return new THREE.Mesh(skyGeo, skyMat);
 }
 
+/** Dark overcast midnight urban sky dome used while the CC0 night city HDRI streams in */
+export function createNightCitySkyDome(): THREE.Mesh {
+  const skyGeo = new THREE.SphereGeometry(950, 28, 18);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      topColor: { value: new THREE.Color('#050811') },
+      midColor: { value: new THREE.Color('#0c1220') },
+      horizonColor: { value: new THREE.Color('#182132') },
+    },
+    vertexShader: `
+      varying vec3 vWorldPosition;
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPosition.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 midColor;
+      uniform vec3 horizonColor;
+      varying vec3 vWorldPosition;
+      void main() {
+        vec3 dir = normalize(vWorldPosition);
+        float h = clamp(dir.y, 0.0, 1.0);
+        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.25, h));
+        col = mix(col, topColor, smoothstep(0.22, 0.85, h));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  return new THREE.Mesh(skyGeo, skyMat);
+}
+
 /** Alpine Frost Start/Finish banner (glacial cyan & crisp alpine navy) */
 export function createAlpineCheckeredBannerTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512);
