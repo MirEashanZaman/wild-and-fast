@@ -433,6 +433,8 @@ export interface TelemetrySnapshot {
   cameraMode: CameraMode;
   quality: QualityPreset;
   motionBlurEnabled: boolean;
+  cameraShakeEnabled: boolean;
+  lensDropsEnabled: boolean;
   fps: number;
   muted: boolean;
   racers: RacerMarker[];
