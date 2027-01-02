@@ -271,8 +271,8 @@ export const CITY_MAP_CONFIG: MapConfig = {
   sky: {
     hdriUrl: '/assets/hdri/modern_buildings_night_1k.hdr',
     backgroundIntensity: 0.26,
-    fogColor: '#0b0f17',
-    fogDensity: 0.0018,
+    fogColor: '#05070c',
+    fogDensity: 0.00095,
     envIntensity: { low: 0.28, medium: 0.36, high: 0.41 },
   },
   lighting: {
@@ -824,7 +824,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
 
   // 5. Volumetric Neon-Blue / Moonlight Shafts (5 additive skybeams, auto-disabled on Low)
   const lightShafts: THREE.Mesh[] = [];
-  const shaftMat = own(createVolumetricShaftMaterial('#818cf8', 0.14));
+  const shaftMat = own(createVolumetricShaftMaterial('#64748b', 0.05));
   const shaftGeo = own(new THREE.CylinderGeometry(4.0, 14.0, 96, 12, 1, true));
   const shaftTs = [0.06, 0.25, 0.48, 0.68, 0.88];
   for (let i = 0; i < shaftTs.length; i++) {
