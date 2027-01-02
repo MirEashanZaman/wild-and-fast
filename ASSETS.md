@@ -59,3 +59,7 @@ All external assets used in **WILD & FAST** are verified open-licensed (CC0 / MI
 | AAA Props — Shoreline | Wooden Rowboat (Meshopt + WebP) GLB | `public/assets/props/wooden_boat.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
 | AAA Props — Shoreline | Fern 02 (Meshopt + WebP) GLB | `public/assets/props/shore_fern.glb` | [Poly Haven](https://polyhaven.com/a/fern_02) | Poly Haven | CC0 1.0 Universal (Public Domain) |
 | AAA Props — Shoreline | Boulder 01 (Meshopt + WebP) GLB | `public/assets/props/shore_boulder.glb` | [Poly Haven](https://polyhaven.com/a/boulder_01) | Poly Haven | CC0 1.0 Universal (Public Domain) |
+| AAA Props — City | Corporate Office Building (Meshopt + WebP) GLB | `public/assets/props/city_office.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
+| AAA Props — City | City Apartment Building (Meshopt + WebP) GLB | `public/assets/props/city_apartment.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
+| AAA Props — City | Urban City Shopfront Building (Meshopt + WebP) GLB | `public/assets/props/city_shop.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
+| AAA Props — City | Low-Rise Urban Building (Meshopt + WebP) GLB | `public/assets/props/city_lowrise.glb` | Sketchfab | Community Creator | CC-BY 4.0 |
