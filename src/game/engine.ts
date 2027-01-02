@@ -297,7 +297,7 @@ export class DesertRacingEngine {
     const h = Math.max(1, this.container.clientHeight);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.5, 0.92);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.30, 0.40, 0.90);
     this.composer.addPass(this.bloomPass);
     this.motionBlurPass = createMotionBlurPass();
     this.composer.addPass(this.motionBlurPass);
@@ -614,7 +614,9 @@ export class DesertRacingEngine {
     }
 
     this.bloomPass.enabled = preset !== 'low';
-    this.bloomPass.strength = preset === 'high' ? 0.28 : 0.20;
+    this.bloomPass.strength = preset === 'high' ? 0.30 : 0.24;
+    this.bloomPass.radius = 0.40;
+    this.bloomPass.threshold = 0.90;
     this.motionBlurPass.enabled = this.motionBlurEnabled && preset !== 'low';
     if (!this.motionBlurPass.enabled) {
       this.motionBlurPass.uniforms.uStrength.value = 0;
