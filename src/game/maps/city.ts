@@ -138,7 +138,7 @@ function createPhotoscannedCityRoadMaterial(): {
     aoMapIntensity: 0.85,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap,
-    emissiveIntensity: 1.35,
+    emissiveIntensity: 0.24,
     metalness: 0.24,
     envMapIntensity: 1.55,
     polygonOffset: true,
@@ -464,7 +464,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       envMapIntensity: 1.75,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: tex.emissiveMap,
-      emissiveIntensity: 1.15,
+      emissiveIntensity: 0.65,
     }));
     const inst = new THREE.InstancedMesh(unitBox, mat, mats.length);
     inst.frustumCulled = false;
@@ -514,7 +514,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
         targetHeight: 62,
         castShadow: false,
         receiveShadow: false,
-        emissiveBoost: 1.35,
+        emissiveBoost: 0.72,
         filterMesh: (m) => !/flare/i.test(m.name),
       },
       () => disposed,
@@ -559,10 +559,10 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   }
 
   const cyanNeonMat = own(new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#38bdf8').multiplyScalar(1.85),
+    color: new THREE.Color('#38bdf8').multiplyScalar(1.25),
   }));
   const magentaNeonMat = own(new THREE.MeshBasicMaterial({
-    color: new THREE.Color('#f43f5e').multiplyScalar(1.85),
+    color: new THREE.Color('#f43f5e').multiplyScalar(1.25),
   }));
 
   // 2. Concrete Jersey Barriers + Glowing Streetlamps & Neon Roadside Ribbons (strictly outside offTrackRadius!)
