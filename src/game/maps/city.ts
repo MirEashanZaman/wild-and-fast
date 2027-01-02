@@ -529,7 +529,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       envMapIntensity: 1.75,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: tex.emissiveMap,
-      emissiveIntensity: 0.65,
+      emissiveIntensity: 0.42,
     }));
     const inst = new THREE.InstancedMesh(unitBox, mat, mats.length);
     inst.frustumCulled = false;
@@ -579,7 +579,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
         targetHeight: 62,
         castShadow: false,
         receiveShadow: false,
-        emissiveBoost: 0.72,
+        emissiveBoost: 0.45,
         filterMesh: (m) => !/flare/i.test(m.name),
       },
       () => disposed,
