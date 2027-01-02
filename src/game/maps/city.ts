@@ -60,41 +60,40 @@ function buildCityWetZones(): SurfaceZone[] {
   });
 }
 
-/** Realistic reflective road lane markings (white shoulders, dashed lane dividers, amber center line) */
-function createCityRoadEmissiveMap(): THREE.CanvasTexture {
-  const size = 256;
-  const emC = document.createElement('canvas');
-  emC.width = size;
-  emC.height = size;
-  const ctx = emC.getContext('2d')!;
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, size, size);
+/** Crisp road lane-marking overlay texture (transparent asphalt, painted white shoulders, dashed lanes & double amber center) */
+function createCityLaneOverlayTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
 
-  // Crisp reflective white outer edge lines
-  ctx.fillStyle = '#dce4ee';
-  ctx.fillRect(Math.floor(size * 0.045), 0, Math.max(2, Math.floor(size * 0.02)), size);
-  ctx.fillRect(Math.floor(size * 0.935), 0, Math.max(2, Math.floor(size * 0.02)), size);
+  // Solid reflective white outer shoulder lines
+  ctx.fillStyle = 'rgba(235, 242, 250, 0.92)';
+  ctx.fillRect(Math.floor(size * 0.035), 0, Math.floor(size * 0.018), size);
+  ctx.fillRect(Math.floor(size * 0.947), 0, Math.floor(size * 0.018), size);
 
-  // Subtle dashed white inner lane dividers (left & right lanes)
-  ctx.fillStyle = '#b6c2d0';
-  const dashCount = 6;
+  // Dashed white lane dividers (left & right lanes)
+  ctx.fillStyle = 'rgba(220, 230, 242, 0.85)';
+  const dashCount = 4;
   for (let i = 0; i < dashCount; i++) {
     const y0 = Math.floor((i / dashCount) * size);
     const h = Math.floor((0.46 / dashCount) * size);
-    ctx.fillRect(Math.floor(size * 0.275), y0, Math.max(2, Math.floor(size * 0.014)), h);
-    ctx.fillRect(Math.floor(size * 0.711), y0, Math.max(2, Math.floor(size * 0.014)), h);
+    ctx.fillRect(Math.floor(size * 0.275), y0, Math.floor(size * 0.014), h);
+    ctx.fillRect(Math.floor(size * 0.711), y0, Math.floor(size * 0.014), h);
   }
 
-  // Double amber center divider
-  ctx.fillStyle = '#e5a93c';
-  ctx.fillRect(Math.floor(size * 0.483), 0, Math.max(2, Math.floor(size * 0.012)), size);
-  ctx.fillRect(Math.floor(size * 0.505), 0, Math.max(2, Math.floor(size * 0.012)), size);
+  // Solid double-amber center divider
+  ctx.fillStyle = 'rgba(245, 182, 66, 0.94)';
+  ctx.fillRect(Math.floor(size * 0.482), 0, Math.floor(size * 0.012), size);
+  ctx.fillRect(Math.floor(size * 0.506), 0, Math.floor(size * 0.012), size);
 
-  const tex = new THREE.CanvasTexture(emC);
-  tex.wrapS = THREE.RepeatWrapping;
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 115);
-  tex.anisotropy = 8;
+  tex.repeat.set(1, 110);
+  tex.anisotropy = 12;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -169,7 +168,7 @@ function createPhotoscannedCityTerrainMaterial(): {
   dispose: () => void;
 } {
   const mat = new THREE.MeshStandardMaterial({
-    color: '#6e7b8e',
+    color: '#7a879a',
     normalScale: new THREE.Vector2(1.25, 1.25),
     roughness: 0.82,
     aoMapIntensity: 0.85,
@@ -200,15 +199,11 @@ function createPhotoscannedCityRoadMaterial(): {
   material: THREE.MeshStandardMaterial;
   dispose: () => void;
 } {
-  const emissiveMap = createCityRoadEmissiveMap();
   const mat = new THREE.MeshStandardMaterial({
-    color: '#282e38',
+    color: '#3b4352',
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughness: 0.72,
     aoMapIntensity: 0.88,
-    emissive: new THREE.Color('#ffffff'),
-    emissiveMap,
-    emissiveIntensity: 0.30,
     metalness: 0.14,
     envMapIntensity: 2.2,
     polygonOffset: true,
@@ -292,7 +287,6 @@ function createPhotoscannedCityRoadMaterial(): {
   return {
     material: mat,
     dispose: () => {
-      emissiveMap.dispose();
       hDiff.dispose();
       hNor.dispose();
       hRough.dispose();
@@ -346,11 +340,11 @@ export const CITY_MAP_CONFIG: MapConfig = {
     envIntensity: { low: 0.28, medium: 0.36, high: 0.41 },
   },
   lighting: {
-    hemiSky: '#475569',
-    hemiGround: '#0f131a',
-    hemiIntensity: 0.21,
+    hemiSky: '#5c6d82',
+    hemiGround: '#181e28',
+    hemiIntensity: 0.30,
     sunColor: '#cbd5e1',
-    sunIntensity: 0.62,
+    sunIntensity: 0.78,
     exposure: 0.76,
     enableLightShafts: true,
     colorGrade: {
@@ -523,12 +517,57 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   const [centerX, centerZ] = terrainCenter;
   const dummy = new THREE.Object3D();
 
-  // 0. Continuous Raised Concrete Curbs & Paved Sidewalks along both sides of the circuit (2 draw calls)
+  // 0. Crisp Road Lane-Marking Overlay + Continuous Raised Concrete Curbs & Sidewalks (3 draw calls)
   {
-    const segs = 180;
-    const curbW = 0.42;
-    const curbH = 0.16;
-    const walkW = 3.1;
+    const segs = 240;
+    const curbW = 0.48;
+    const curbH = 0.24;
+    const walkW = 3.2;
+
+    // 0a. Dedicated painted road markings overlay cleanly above roadMesh (y = +0.105 vs road +0.08, zero z-fighting)
+    {
+      const lPos: number[] = [];
+      const lUv: number[] = [];
+      const lIdx: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const t = (i % segs) / segs;
+        const pt = curve.getPointAt(t);
+        const tan = curve.getTangentAt(t).normalize();
+        const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+        const pL = pt.clone().addScaledVector(right, -roadHalfWidth);
+        const pR = pt.clone().addScaledVector(right, roadHalfWidth);
+        lPos.push(pL.x, pL.y + 0.105, pL.z, pR.x, pR.y + 0.105, pR.z);
+        const v = i / segs;
+        lUv.push(0, v, 1, v);
+        if (i < segs) {
+          const a = i * 2;
+          lIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        }
+      }
+      const laneGeo = own(new THREE.BufferGeometry());
+      laneGeo.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+      laneGeo.setAttribute('uv', new THREE.Float32BufferAttribute(lUv, 2));
+      laneGeo.setIndex(lIdx);
+      laneGeo.computeVertexNormals();
+
+      const laneTex = own(createCityLaneOverlayTexture());
+      const laneMat = own(new THREE.MeshStandardMaterial({
+        map: laneTex,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: laneTex,
+        emissiveIntensity: 0.45,
+        roughness: 0.45,
+        metalness: 0.05,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      }));
+      const laneMesh = new THREE.Mesh(laneGeo, laneMat);
+      laneMesh.renderOrder = 1;
+      group.add(laneMesh);
+    }
 
     const buildRibbon = (innerOff: number, outerOff: number, yInner: number, yOuter: number) => {
       const positions: number[] = [];
@@ -557,10 +596,11 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
           const b = a + 1;
           const c = a + 2;
           const d = a + 3;
+          // Correct upward (+Y) winding order so FrontSide is always visible from above!
           if (side > 0) {
-            indices.push(a, c, b, b, c, d);
-          } else {
             indices.push(a, b, c, b, d, c);
+          } else {
+            indices.push(a, c, b, b, c, d);
           }
         }
       }
@@ -572,12 +612,14 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       return geo;
     };
 
-    // Raised beveled curb lip right at the asphalt edge
-    const curbGeo = buildRibbon(roadHalfWidth - 0.05, roadHalfWidth + curbW, 0.04, curbH);
+    // Raised beveled concrete curb clearly above the +0.08 asphalt edge
+    const curbGeo = buildRibbon(roadHalfWidth - 0.04, roadHalfWidth + curbW, 0.09, curbH);
     const curbMat = own(new THREE.MeshStandardMaterial({
-      color: '#8e99a8',
-      roughness: 0.72,
-      metalness: 0.08,
+      color: '#a3b0c0',
+      emissive: new THREE.Color('#27303d'),
+      emissiveIntensity: 0.32,
+      roughness: 0.68,
+      metalness: 0.06,
     }));
     const curbMesh = new THREE.Mesh(curbGeo, curbMat);
     curbMesh.receiveShadow = true;
@@ -587,10 +629,11 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const walkGeo = buildRibbon(roadHalfWidth + curbW, roadHalfWidth + curbW + walkW, curbH, curbH - 0.02);
     const walkTex = own(createSidewalkTileTexture());
     const walkMat = own(new THREE.MeshStandardMaterial({
+      color: '#9aa6b5',
       map: walkTex,
-      roughness: 0.76,
-      metalness: 0.06,
-      envMapIntensity: 0.7,
+      roughness: 0.74,
+      metalness: 0.05,
+      envMapIntensity: 0.8,
     }));
     const walkMesh = new THREE.Mesh(walkGeo, walkMat);
     walkMesh.receiveShadow = true;
@@ -813,7 +856,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const yaw = Math.atan2(tan.x, tan.z);
     const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
 
-    // Streetlamps & neon signs every 2nd segment on alternating sides
+    // Streetlamps & warm road light pools evenly along BOTH sides of the track
     if (i % 2 === 0) {
       const side = i % 4 === 0 ? 1 : -1;
       const lp = pt.clone().addScaledVector(right, side * (lim.rockClearanceRadius + 1.3));
@@ -825,20 +868,15 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       poleMats.push(dummy.matrix.clone());
       ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.36, 'barrier');
 
-      // Fake warm sodium-vapor streetlight pool decal cast onto the wet road (zero real lights!)
-      const poolPos = pt.clone().addScaledVector(right, side * (roadHalfWidth * 0.62));
-      dummy.position.set(poolPos.x, pt.y + 0.09, poolPos.z);
-      dummy.rotation.set(-Math.PI / 2, 0, 0);
-      dummy.scale.set(11.5, 11.5, 1);
-      dummy.updateMatrix();
-      lightPoolMats.push(dummy.matrix.clone());
-
-      // Thin modern roadside LED guide strip mounted subtly near streetlamp base
-      dummy.position.set(lp.x, ly + 1.6, lp.z);
-      dummy.scale.set(0.10, 1.8, 0.10);
-      dummy.updateMatrix();
-      if (side > 0) cyanNeonMats.push(dummy.matrix.clone());
-      else magentaNeonMats.push(dummy.matrix.clone());
+      // Cast warm sodium-vapor streetlight pools evenly along BOTH sides of the wet road (1 draw call total!)
+      for (const poolSide of [-1, 1]) {
+        const poolPos = pt.clone().addScaledVector(right, poolSide * (roadHalfWidth * 0.58));
+        dummy.position.set(poolPos.x, pt.y + 0.115, poolPos.z);
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.scale.set(12.5, 12.5, 1);
+        dummy.updateMatrix();
+        lightPoolMats.push(dummy.matrix.clone());
+      }
     }
 
     // Solid concrete barriers on sharp outer turns (outside rockClearanceRadius)
