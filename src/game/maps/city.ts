@@ -702,11 +702,10 @@ function createGlassTowerTextures(seedOffset: number): {
 function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   const {
     group,
+    world,
     curve,
     roadWidth,
     terrainCenter,
-    limitsConfig,
-    maxShoulder,
     getTrackLimitsAt,
     getClosestSample,
     sampleGroundHeight,
@@ -715,6 +714,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   } = ctx;
 
   let disposed = false;
+  const curbBodyIds: number[] = [];
   const localDisposables: { dispose: () => void }[] = [];
   const own = <T extends { dispose: () => void }>(r: T): T => {
     localDisposables.push(r);
@@ -730,8 +730,8 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   // 0. Crisp Road Lane-Marking Overlay + Continuous Raised Concrete Curbs & Sidewalks (3 draw calls)
   {
     const segs = 240;
-    const curbW = 0.48;
-    const curbH = 0.24;
+    const curbW = 0.52;
+    const curbH = 0.18;
     const walkW = 3.2;
 
     // 0a. Dedicated painted road markings overlay cleanly above roadMesh (y = +0.105 vs road +0.08, zero z-fighting)
@@ -822,8 +822,8 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       return geo;
     };
 
-    // Raised beveled concrete curb clearly above the +0.08 asphalt edge
-    const curbGeo = buildRibbon(roadHalfWidth - 0.04, roadHalfWidth + curbW, 0.09, curbH);
+    // Raised beveled concrete curb clearly above the +0.08 asphalt edge (10cm drivable ramp in LAYER_TERRAIN)
+    const curbGeo = buildRibbon(roadHalfWidth - 0.04, roadHalfWidth + curbW, 0.085, curbH);
     const curbMat = own(new THREE.MeshStandardMaterial({
       color: '#a3b0c0',
       emissive: new THREE.Color('#27303d'),
@@ -836,7 +836,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     group.add(curbMesh);
 
     // Paved tiled concrete sidewalk flanking both sides of the circuit
-    const walkGeo = buildRibbon(roadHalfWidth + curbW, roadHalfWidth + curbW + walkW, curbH, curbH - 0.02);
+    const walkGeo = buildRibbon(roadHalfWidth + curbW, roadHalfWidth + curbW + walkW, curbH, curbH - 0.01);
     const walkTex = own(createSidewalkTileTexture());
     const walkMat = own(new THREE.MeshStandardMaterial({
       color: '#9aa6b5',
@@ -848,6 +848,15 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const walkMesh = new THREE.Mesh(walkGeo, walkMat);
     walkMesh.receiveShadow = true;
     group.add(walkMesh);
+
+    // Register exact visible curb & sidewalk trimeshes in LAYER_TERRAIN so wheels ride smoothly over them!
+    const curbVerts = new Float32Array((curbGeo.attributes.position as THREE.BufferAttribute).array);
+    const curbIdx = new Uint32Array(curbGeo.index!.array);
+    curbBodyIds.push(world.addStaticTrimesh(curbVerts, curbIdx, 0.92, 0.02));
+
+    const walkVerts = new Float32Array((walkGeo.attributes.position as THREE.BufferAttribute).array);
+    const walkIdx = new Uint32Array(walkGeo.index!.array);
+    curbBodyIds.push(world.addStaticTrimesh(walkVerts, walkIdx, 0.92, 0.02));
   }
 
   // 0.5 PROTOTYPE HERO BUILDING (Placed right beside Start Straight for inspection before rolling out city-wide!)
@@ -1159,20 +1168,12 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const yaw = Math.atan2(tan.x, tan.z);
     const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
 
-    // Brushed dark-steel structural overhead beam + twin steel support columns
+    // Brushed dark-steel structural overhead beam + twin steel support columns (no floating LED strips)
     dummy.position.set(pt.x, pt.y + 8.8, pt.z);
     dummy.quaternion.copy(q);
     dummy.scale.set(archHalf * 2 + 1.4, 0.68, 0.65);
     dummy.updateMatrix();
     steelGantryMats.push(dummy.matrix.clone());
-
-    // Thin razor-sharp recessed LED strip underneath the steel beam
-    dummy.position.set(pt.x, pt.y + 8.4, pt.z);
-    dummy.quaternion.copy(q);
-    dummy.scale.set(archHalf * 2 + 0.6, 0.14, 0.16);
-    dummy.updateMatrix();
-    if (archT < 0.5) cyanNeonMats.push(dummy.matrix.clone());
-    else magentaNeonMats.push(dummy.matrix.clone());
 
     for (const side of [-1, 1]) {
       const pp = pt.clone().addScaledVector(right, side * archHalf);
@@ -1271,9 +1272,9 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
 
   if (steelGantryMats.length > 0) {
     const steelMat = own(new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      roughness: 0.32,
-      metalness: 0.82,
+      color: '#3b495c',
+      roughness: 0.36,
+      metalness: 0.78,
       envMapIntensity: 1.4,
     }));
     const sInst = new THREE.InstancedMesh(unitBox, steelMat, steelGantryMats.length);
@@ -1489,6 +1490,10 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     },
     dispose: () => {
       disposed = true;
+      if (curbBodyIds.length > 0) {
+        world.removeStaticBodies(curbBodyIds);
+        curbBodyIds.length = 0;
+      }
       for (const r of localDisposables) {
         r.dispose();
       }
