@@ -167,28 +167,27 @@ function createPhotoscannedCityTerrainMaterial(): {
   material: THREE.MeshStandardMaterial;
   dispose: () => void;
 } {
+  // Matte dry concrete/pavement outside the track — zero mirror-like shine, clearly distinct from wet asphalt!
   const mat = new THREE.MeshStandardMaterial({
-    color: '#7a879a',
-    normalScale: new THREE.Vector2(1.25, 1.25),
-    roughness: 0.82,
+    color: '#6b7585',
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.96,
     aoMapIntensity: 0.85,
-    metalness: 0.12,
+    metalness: 0.0,
+    envMapIntensity: 0.16,
   });
-  const opts = { repeatX: 48, repeatY: 48, anisotropy: 4 };
+  const opts = { repeatX: 48, repeatY: 48, anisotropy: 8 };
   const hDiff = loadKTX2Texture('/assets/textures/city/concrete_floor_02_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
   const hNor = loadKTX2Texture('/assets/textures/city/concrete_floor_02_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
-  const hRough = loadKTX2Texture('/assets/textures/city/concrete_floor_02_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
   const hAo = loadKTX2Texture('/assets/textures/city/concrete_floor_02_ao_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.aoMap = t; mat.needsUpdate = true; });
   mat.map = hDiff.placeholder;
   mat.normalMap = hNor.placeholder;
-  mat.roughnessMap = hRough.placeholder;
   mat.aoMap = hAo.placeholder;
   return {
     material: mat,
     dispose: () => {
       hDiff.dispose();
       hNor.dispose();
-      hRough.dispose();
       hAo.dispose();
       mat.dispose();
     },
@@ -859,168 +858,18 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     curbBodyIds.push(world.addStaticTrimesh(walkVerts, walkIdx, 0.92, 0.02));
   }
 
-  // 0.5 PROTOTYPE HERO BUILDING (Placed right beside Start Straight for inspection before rolling out city-wide!)
-  {
-    const protoT = 0.036;
-    const pt = curve.getPointAt(protoT);
-    const tan = curve.getTangentAt(protoT).normalize();
-    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
-    const yaw = Math.atan2(tan.x, tan.z);
-
-    const baseW = 20;
-    const baseD = 16;
-    const groundH = 4.2;
-    const midH = 24.0; // 8 floors x 3.0m
-    const topW = 14;
-    const topD = 12;
-    const topH = 15.0; // 5 floors x 3.0m
-
-    const bx = pt.x + right.x * (roadHalfWidth + 4.5 + baseW * 0.5);
-    const bz = pt.z + right.z * (roadHalfWidth + 4.5 + baseW * 0.5);
-    const by = sampleGroundHeight(bx, bz) - 0.1;
-
-    const protoGroup = new THREE.Group();
-    protoGroup.position.set(bx, by, bz);
-    protoGroup.rotation.y = yaw;
-
-    // World-scale 3.0m-per-floor architectural facade material (dark gray-blue + matching emissive window map)
-    const facTex = createArchitecturalFacadeTextures(1);
-    own(facTex.map);
-    own(facTex.roughnessMap);
-    own(facTex.emissiveMap);
-    const facadeMat = own(new THREE.MeshStandardMaterial({
-      color: '#b8c4d4',
-      map: facTex.map,
-      roughnessMap: facTex.roughnessMap,
-      roughness: 1.0,
-      metalness: 0.32,
-      envMapIntensity: 1.35,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveMap: facTex.emissiveMap,
-      emissiveIntensity: 0.55,
-    }));
-
-    // Helper: creates a box whose side UVs are mapped in real meters (12m = 4 floors of 3.0m!)
-    const makeWorldUvBox = (w: number, h: number, d: number, tileMeters = 12.0) => {
-      const geo = own(new THREE.BoxGeometry(w, h, d));
-      const pos = geo.attributes.position;
-      const nor = geo.attributes.normal;
-      const uv = geo.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        const nx = Math.abs(nor.getX(i));
-        const ny = Math.abs(nor.getY(i));
-        const x = pos.getX(i);
-        const y = pos.getY(i);
-        const z = pos.getZ(i);
-        if (ny > 0.5) {
-          uv.setXY(i, x / tileMeters, z / tileMeters);
-        } else if (nx > 0.5) {
-          uv.setXY(i, (z + d * 0.5) / tileMeters, (y + h * 0.5) / tileMeters);
-        } else {
-          uv.setXY(i, (x + w * 0.5) / tileMeters, (y + h * 0.5) / tileMeters);
-        }
-      }
-      uv.needsUpdate = true;
-      return geo;
-    };
-
-    const trimMat = own(new THREE.MeshStandardMaterial({
-      color: '#253142',
-      roughness: 0.68,
-      metalness: 0.35,
-    }));
-
-    // 1) Lit Ground Floor: Shopfronts & Entrances (0m -> 4.2m)
-    const shopTex = createShopfrontTextures();
-    own(shopTex.map);
-    own(shopTex.roughnessMap);
-    own(shopTex.emissiveMap);
-    const shopMat = own(new THREE.MeshStandardMaterial({
-      color: '#cbd5e1',
-      map: shopTex.map,
-      roughnessMap: shopTex.roughnessMap,
-      roughness: 1.0,
-      metalness: 0.25,
-      envMapIntensity: 1.25,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveMap: shopTex.emissiveMap,
-      emissiveIntensity: 0.62,
-    }));
-    const shopGeo = makeWorldUvBox(baseW, groundH, baseD, 14.0);
-    // Keep vertical UV 0..1 on ground floor shopfront
-    {
-      const pos = shopGeo.attributes.position;
-      const nor = shopGeo.attributes.normal;
-      const uv = shopGeo.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        if (Math.abs(nor.getY(i)) < 0.5) {
-          uv.setY(i, (pos.getY(i) + groundH * 0.5) / groundH);
-        }
-      }
-      uv.needsUpdate = true;
-    }
-    const groundMesh = new THREE.Mesh(shopGeo, shopMat);
-    groundMesh.position.y = groundH * 0.5;
-    groundMesh.receiveShadow = true;
-    protoGroup.add(groundMesh);
-
-    // Cantilevered dark-metal storefront awning ledge
-    const awningMesh = new THREE.Mesh(own(new THREE.BoxGeometry(baseW + 1.1, 0.32, baseD + 1.1)), trimMat);
-    awningMesh.position.y = groundH + 0.05;
-    protoGroup.add(awningMesh);
-
-    // 2) Main Mid-Rise Body (8 floors @ 3.0m = 24m)
-    const midMesh = new THREE.Mesh(makeWorldUvBox(baseW, midH, baseD, 12.0), facadeMat);
-    midMesh.position.y = groundH + midH * 0.5;
-    midMesh.receiveShadow = true;
-    protoGroup.add(midMesh);
-
-    // Mid-level setback parapet ledge
-    const ledge1 = new THREE.Mesh(own(new THREE.BoxGeometry(baseW + 0.6, 0.55, baseD + 0.6)), trimMat);
-    ledge1.position.y = groundH + midH + 0.2;
-    protoGroup.add(ledge1);
-
-    // 3) Upper Stepped Setback Tower (5 floors @ 3.0m = 15m)
-    const topMesh = new THREE.Mesh(makeWorldUvBox(topW, topH, topD, 12.0), facadeMat);
-    topMesh.position.set(1.2, groundH + midH + topH * 0.5, 0);
-    topMesh.receiveShadow = true;
-    protoGroup.add(topMesh);
-
-    // 4) Roof Details: Parapet rim, elevator penthouse, twin HVAC units, and aviation mast
-    const roofY = groundH + midH + topH;
-    const roofCap = new THREE.Mesh(own(new THREE.BoxGeometry(topW + 0.5, 0.6, topD + 0.5)), trimMat);
-    roofCap.position.set(1.2, roofY + 0.3, 0);
-    protoGroup.add(roofCap);
-
-    const penthouse = new THREE.Mesh(own(new THREE.BoxGeometry(5.5, 3.2, 4.8)), trimMat);
-    penthouse.position.set(0.5, roofY + 1.8, -1.2);
-    protoGroup.add(penthouse);
-
-    const hvacGeo = own(new THREE.BoxGeometry(2.2, 1.3, 1.8));
-    const hvac1 = new THREE.Mesh(hvacGeo, trimMat);
-    hvac1.position.set(4.2, roofY + 0.9, 2.4);
-    const hvac2 = new THREE.Mesh(hvacGeo, trimMat);
-    hvac2.position.set(1.4, roofY + 0.9, 2.4);
-    protoGroup.add(hvac1, hvac2);
-
-    const mast = new THREE.Mesh(own(new THREE.CylinderGeometry(0.06, 0.11, 7.5, 6)), trimMat);
-    mast.position.set(0.5, roofY + 7.0, -1.2);
-    protoGroup.add(mast);
-
-    const beaconMat = own(new THREE.MeshBasicMaterial({ color: new THREE.Color('#ef4444').multiplyScalar(1.6) }));
-    const beacon = new THREE.Mesh(own(new THREE.SphereGeometry(0.18, 8, 8)), beaconMat);
-    beacon.position.set(0.5, roofY + 10.8, -1.2);
-    protoGroup.add(beacon);
-
-    group.add(protoGroup);
-    addBoxCollider(bx, by + (groundH + midH) * 0.5, bz, baseW * 0.5, (groundH + midH) * 0.5, baseD * 0.5, yaw, 'building');
-  }
-
-  // 1. Realistic PBR Glass & Steel Roadside Skyscrapers (strict 4-corner road clearance check!)
+  // 1. Realistic Instanced 3D City Buildings (4 downloaded CC-BY GLBs: Shop, Apartment, Office Tower, Low-Rise Fill)
   const seededRand = mulberry32(2077);
   const unitBox = own(new THREE.BoxGeometry(1, 1, 1));
+  const steelGantryMats: THREE.Matrix4[] = [];
+  const cyanNeonMats: THREE.Matrix4[] = [];
+  const magentaNeonMats: THREE.Matrix4[] = [];
 
-  // Verify center AND all 4 rotated footprint corners stay strictly clear of road + shoulder + margin
+  // Track placed footprints so buildings never overlap the road, sidewalk, harbor basin, or each other
+  const placedBuildings: { x: number; z: number; r: number }[] = [
+    { x: 95, z: -55, r: 30 }, // keep central harbor basin clear!
+  ];
+
   const isFootprintClear = (bx: number, bz: number, halfW: number, halfD: number, yaw: number, extraMargin: number) => {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
@@ -1035,95 +884,128 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       const { sample, dist } = getClosestSample(px, pz);
       if (dist < sample.limits.rockClearanceRadius + extraMargin) return false;
     }
+    const myR = Math.hypot(halfW, halfD);
+    for (let i = 0; i < placedBuildings.length; i++) {
+      const o = placedBuildings[i];
+      const dx = bx - o.x;
+      const dz = bz - o.z;
+      const minGap = myR + o.r + 3.0;
+      if (dx * dx + dz * dz < minGap * minGap) return false;
+    }
     return true;
   };
 
-  const towerBuckets: THREE.Matrix4[][] = [[], [], [], []];
-  let totalTowers = 0;
-  const rooftopMats: THREE.Matrix4[] = [];
-  const steelGantryMats: THREE.Matrix4[] = [];
-  const cyanNeonMats: THREE.Matrix4[] = [];
-  const magentaNeonMats: THREE.Matrix4[] = [];
+  const shopMats: THREE.Matrix4[] = [];
+  const apartmentMats: THREE.Matrix4[] = [];
+  const officeMats: THREE.Matrix4[] = [];
+  const lowriseMats: THREE.Matrix4[] = [];
 
-  for (let i = 0; i < 160; i++) {
-    if (totalTowers >= 44) break;
-    const bx = centerX + (seededRand() - 0.5) * 520;
-    const bz = centerZ + (seededRand() - 0.5) * 480;
-    const w = 14 + seededRand() * 14;
-    const d = 14 + seededRand() * 14;
-    const h = 24 + seededRand() * 52;
-    const yaw = Math.floor(seededRand() * 4) * (Math.PI / 2);
+  // 1a. Place street-level commercial shops & mid-rise apartments facing the track along key straights
+  for (let i = 0; i < 48; i++) {
+    const t = (i + 0.5) / 48;
+    const pt = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t).normalize();
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const lim = getTrackLimitsAt(t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const yaw = Math.atan2(tan.x, tan.z) + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
 
-    if (!isFootprintClear(bx, bz, w * 0.5, d * 0.5, yaw, 7.5)) continue;
+    const isShop = i % 3 !== 0 && shopMats.length < 18;
+    const s = 0.88 + seededRand() * 0.24;
+    const halfW = (isShop ? 5.4 : 11.5) * s;
+    const halfD = (isShop ? 4.8 : 7.8) * s;
+    const offset = lim.rockClearanceRadius + halfD + 6.5;
+    const bx = pt.x + right.x * side * offset;
+    const bz = pt.z + right.z * side * offset;
 
-    const by = sampleGroundHeight(bx, bz);
-    dummy.position.set(bx, by + h * 0.5 - 0.2, bz);
+    if (!isFootprintClear(bx, bz, halfW, halfD, yaw, 5.5)) continue;
+
+    const by = sampleGroundHeight(bx, bz) - 0.15;
+    dummy.position.set(bx, by, bz);
     dummy.rotation.set(0, yaw, 0);
-    dummy.scale.set(w, h, d);
+    dummy.scale.setScalar(s);
     dummy.updateMatrix();
-    towerBuckets[totalTowers % 4].push(dummy.matrix.clone());
-    totalTowers++;
-
-    // Architectural rooftop mechanical penthouse / parapet trim
-    dummy.position.set(bx, by + h + 1.1, bz);
-    dummy.scale.set(w * 0.62, 2.4, d * 0.62);
-    dummy.updateMatrix();
-    rooftopMats.push(dummy.matrix.clone());
-
-    // Subtle thin architectural LED crown accent along tall towers
-    if (h > 42) {
-      dummy.position.set(bx, by + h - 0.35, bz);
-      dummy.scale.set(w + 0.25, 0.22, d + 0.25);
-      dummy.updateMatrix();
-      if (i % 3 === 0) cyanNeonMats.push(dummy.matrix.clone());
-      else if (i % 3 === 1) magentaNeonMats.push(dummy.matrix.clone());
+    if (isShop) {
+      shopMats.push(dummy.matrix.clone());
+      addBoxCollider(bx, by + 7 * s, bz, halfW, 7 * s, halfD, yaw, 'building');
+    } else if (apartmentMats.length < 12) {
+      apartmentMats.push(dummy.matrix.clone());
+      addBoxCollider(bx, by + 10 * s, bz, halfW, 10 * s, halfD, yaw, 'building');
+    } else {
+      continue;
     }
-
-    addBoxCollider(bx, by + h * 0.5, bz, w * 0.5, h * 0.5, d * 0.5, yaw, 'building');
+    placedBuildings.push({ x: bx, z: bz, r: Math.hypot(halfW, halfD) });
   }
 
-  // Mount two PBR architectural glass tower styles (2 draw calls total, glossy night HDRI reflections!)
-  const mountGlassTowers = (mats: THREE.Matrix4[], seed: number, tint: string) => {
-    if (mats.length === 0) return;
-    const tex = createGlassTowerTextures(seed);
-    own(tex.map);
-    own(tex.roughnessMap);
-    own(tex.emissiveMap);
-    const mat = own(new THREE.MeshStandardMaterial({
-      color: tint,
-      map: tex.map,
-      roughnessMap: tex.roughnessMap,
-      roughness: 1.0,
-      metalness: 0.72,
-      envMapIntensity: 1.75,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveMap: tex.emissiveMap,
-      emissiveIntensity: 0.42,
-    }));
-    const inst = new THREE.InstancedMesh(unitBox, mat, mats.length);
-    inst.frustumCulled = false;
-    inst.castShadow = false;
-    inst.receiveShadow = true;
-    mats.forEach((m, idx) => inst.setMatrixAt(idx, m));
-    inst.instanceMatrix.needsUpdate = true;
-    group.add(inst);
-  };
-  mountGlassTowers(towerBuckets[0], 1, '#94a3b8');
-  mountGlassTowers(towerBuckets[1], 2, '#64748b');
-  mountGlassTowers(towerBuckets[2], 3, '#7b8796');
-  mountGlassTowers(towerBuckets[3], 4, '#566170');
+  // 1b. Fill mid-ground blocks with Corporate Office Towers & Low-Rise Urban Buildings fading into the skyline
+  for (let i = 0; i < 220; i++) {
+    if (officeMats.length >= 10 && lowriseMats.length >= 22) break;
+    const bx = centerX + (seededRand() - 0.5) * 560;
+    const bz = centerZ + (seededRand() - 0.5) * 520;
+    const yaw = Math.floor(seededRand() * 4) * (Math.PI / 2);
 
-  if (rooftopMats.length > 0) {
-    const roofMat = own(new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      roughness: 0.65,
-      metalness: 0.45,
-    }));
-    const rInst = new THREE.InstancedMesh(unitBox, roofMat, rooftopMats.length);
-    rInst.frustumCulled = false;
-    rooftopMats.forEach((m, idx) => rInst.setMatrixAt(idx, m));
-    rInst.instanceMatrix.needsUpdate = true;
-    group.add(rInst);
+    const pickOffice = officeMats.length < 10 && seededRand() < 0.36;
+    const s = pickOffice ? 0.85 + seededRand() * 0.35 : 0.8 + seededRand() * 0.45;
+    const halfW = (pickOffice ? 7.8 : 7.0) * s;
+    const halfD = (pickOffice ? 12.2 : 10.8) * s;
+
+    if (!isFootprintClear(bx, bz, halfW, halfD, yaw, 8.5)) continue;
+
+    const by = sampleGroundHeight(bx, bz) - 0.2;
+    dummy.position.set(bx, by, bz);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.setScalar(s);
+    dummy.updateMatrix();
+
+    if (pickOffice) {
+      officeMats.push(dummy.matrix.clone());
+      addBoxCollider(bx, by + 26 * s, bz, halfW, 26 * s, halfD, yaw, 'building');
+    } else if (lowriseMats.length < 22) {
+      lowriseMats.push(dummy.matrix.clone());
+      addBoxCollider(bx, by + 9 * s, bz, halfW, 9 * s, halfD, yaw, 'building');
+    }
+    placedBuildings.push({ x: bx, z: bz, r: Math.hypot(halfW, halfD) });
+  }
+
+  if (shopMats.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/city_shop.glb',
+      group,
+      shopMats,
+      { targetHeight: 14.0, castShadow: false, receiveShadow: true },
+      () => disposed,
+      own
+    );
+  }
+  if (apartmentMats.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/city_apartment.glb',
+      group,
+      apartmentMats,
+      { targetHeight: 20.0, castShadow: false, receiveShadow: true },
+      () => disposed,
+      own
+    );
+  }
+  if (officeMats.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/city_office.glb',
+      group,
+      officeMats,
+      { targetHeight: 52.0, castShadow: false, receiveShadow: true },
+      () => disposed,
+      own
+    );
+  }
+  if (lowriseMats.length > 0) {
+    mountInstancedGLBProp(
+      '/assets/props/city_lowrise.glb',
+      group,
+      lowriseMats,
+      { targetHeight: 18.0, castShadow: false, receiveShadow: true },
+      () => disposed,
+      own
+    );
   }
 
   // Distant Outer Harbor Skyline Ring (city_buildings.glb is 188m wide — keep strictly >=165m outside track!)
@@ -1229,7 +1111,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const tNext = (t + 0.02) % 1;
     const tanNext = curve.getTangentAt(tNext).normalize();
     const crossY = new THREE.Vector3().crossVectors(tan, tanNext).y;
-    if (Math.abs(crossY) >= 0.085) {
+    if (Math.abs(crossY) >= 0.068) {
       const outsideSign = crossY > 0 ? 1 : -1;
       const halfW = 0.58;
       const raw = pt.clone().addScaledVector(right, outsideSign * (lim.rockClearanceRadius + halfW + 0.45));
