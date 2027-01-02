@@ -284,30 +284,37 @@ export class DesertParticleSystem {
     this.cursor = (this.cursor + 1) % this.activeBudget;
 
     const intensity = Math.max(speedNorm, driftNorm);
+    const isRainSpray = this.moteMode === 'rain';
     p.alive = true;
     p.age = 0;
-    p.maxAge = 0.65 + intensity * 0.65 + Math.random() * 0.35;
+    p.maxAge = isRainSpray
+      ? 0.22 + intensity * 0.24 + Math.random() * 0.12
+      : 0.65 + intensity * 0.65 + Math.random() * 0.35;
 
     p.pos.copy(origin);
-    p.pos.x += (Math.random() - 0.5) * (0.45 + driftNorm * 0.55);
-    p.pos.y += 0.15 + Math.random() * 0.18;
-    p.pos.z += (Math.random() - 0.5) * (0.45 + driftNorm * 0.55);
+    p.pos.x += (Math.random() - 0.5) * (isRainSpray ? 0.28 : 0.45 + driftNorm * 0.55);
+    p.pos.y += (isRainSpray ? 0.08 : 0.15) + Math.random() * 0.14;
+    p.pos.z += (Math.random() - 0.5) * (isRainSpray ? 0.28 : 0.45 + driftNorm * 0.55);
 
-    const spread = 1.1 + driftNorm * 2.8 + speedNorm * 1.1;
+    const spread = isRainSpray ? 0.7 + driftNorm * 1.6 + speedNorm * 0.9 : 1.1 + driftNorm * 2.8 + speedNorm * 1.1;
     p.vel.set(
       (Math.random() - 0.5) * spread,
-      0.85 + intensity * 1.9 + Math.random() * 1.1,
+      (isRainSpray ? 0.55 + intensity * 1.1 : 0.85 + intensity * 1.9) + Math.random() * (isRainSpray ? 0.55 : 1.1),
       (Math.random() - 0.5) * spread
     );
     if (backwardDir) {
-      p.vel.addScaledVector(backwardDir, 1.5 + speedNorm * 3.8);
+      p.vel.addScaledVector(backwardDir, (isRainSpray ? 2.6 + speedNorm * 5.2 : 1.5 + speedNorm * 3.8));
     }
 
-    p.startSize = 0.95 + intensity * 0.95 + Math.random() * 0.35;
-    p.endSize = p.startSize * (2.6 + driftNorm * 1.6);
-    p.baseAlpha = THREE.MathUtils.clamp(0.16 + speedNorm * 0.22 + driftNorm * 0.3, 0.14, 0.58);
+    p.startSize = isRainSpray
+      ? 0.34 + intensity * 0.38 + Math.random() * 0.18
+      : 0.95 + intensity * 0.95 + Math.random() * 0.35;
+    p.endSize = p.startSize * (isRainSpray ? 1.85 + driftNorm * 0.6 : 2.6 + driftNorm * 1.6);
+    p.baseAlpha = isRainSpray
+      ? THREE.MathUtils.clamp(0.08 + speedNorm * 0.11 + driftNorm * 0.12, 0.07, 0.24)
+      : THREE.MathUtils.clamp(0.16 + speedNorm * 0.22 + driftNorm * 0.3, 0.14, 0.58);
     p.rotation = Math.random() * Math.PI * 2;
-    p.rotSpeed = (Math.random() - 0.5) * 1.6;
+    p.rotSpeed = (Math.random() - 0.5) * (isRainSpray ? 2.8 : 1.6);
     p.color.copy(driftNorm > 0.25 ? this.driftColor : this.sandColor);
   }
 
@@ -469,40 +476,59 @@ export class DesertParticleSystem {
   }
 }
 
-/** Generates a soft, organic, feathered cloud-puff RGBA texture for realistic desert dust */
+/** Generates a soft, noisy, wispy mist/spray RGBA texture (zero round-blob edges!) */
 function createSoftDustPuffTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
+  const img = ctx.createImageData(size, size);
 
-  // Layer 7 soft overlapping radial smoke lobes for an organic, wispy dust cloud
-  const lobes: [number, number, number, number][] = [
-    [0.5, 0.5, 0.44, 0.55],
-    [0.39, 0.46, 0.31, 0.42],
-    [0.62, 0.48, 0.3, 0.4],
-    [0.48, 0.38, 0.28, 0.38],
-    [0.54, 0.61, 0.29, 0.35],
-    [0.36, 0.58, 0.24, 0.28],
-    [0.64, 0.39, 0.23, 0.26],
-  ];
+  const hash = (x: number, y: number) => {
+    const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  };
+  const vNoise = (x: number, y: number) => {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy);
+    const b = hash(ix + 1, iy);
+    const c = hash(ix, iy + 1);
+    const d = hash(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  };
+  const fbm = (x: number, y: number) =>
+    vNoise(x * 3.2, y * 3.2) * 0.52 +
+    vNoise(x * 6.8 + 4.1, y * 6.8 - 2.3) * 0.30 +
+    vNoise(x * 14.0 - 1.7, y * 14.0 + 5.9) * 0.18;
 
-  for (const [cx, cy, rad, alpha] of lobes) {
-    const gx = cx * size;
-    const gy = cy * size;
-    const r = rad * size;
-    const grad = ctx.createRadialGradient(gx, gy, r * 0.05, gx, gy, r);
-    grad.addColorStop(0, `rgba(255, 250, 240, ${alpha})`);
-    grad.addColorStop(0.45, `rgba(248, 238, 222, ${alpha * 0.58})`);
-    grad.addColorStop(0.8, `rgba(235, 220, 200, ${alpha * 0.18})`);
-    grad.addColorStop(1, 'rgba(235, 220, 200, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(gx, gy, r, 0, Math.PI * 2);
-    ctx.fill();
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const dx = (u - 0.5) * 2;
+      const dy = (v - 0.5) * 2;
+      const dist = Math.hypot(dx, dy);
+      const n = fbm(u, v);
+      // Perturb radial edge with fractal noise so every puff is wispy and irregular, never a round disc
+      const edge = Math.max(0, 1 - (dist + (n - 0.5) * 0.42));
+      const soft = Math.pow(edge, 1.85);
+      const wisp = Math.max(0, Math.min(1, soft * (0.45 + n * 0.95)));
+
+      const idx = (y * size + x) * 4;
+      const shade = Math.floor(230 + n * 25);
+      img.data[idx] = shade;
+      img.data[idx + 1] = shade;
+      img.data[idx + 2] = Math.min(255, shade + 4);
+      img.data[idx + 3] = Math.floor(wisp * 255);
+    }
   }
+  ctx.putImageData(img, 0, 0);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
