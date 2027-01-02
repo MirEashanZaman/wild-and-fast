@@ -415,7 +415,9 @@ function createGlassTowerTextures(seedOffset: number): {
   const rand = mulberry32(4099 + seedOffset * 131);
 
   for (let r = 0; r < rows; r++) {
-    const floorLitProb = 0.22 + rand() * 0.42;
+    // Occasional dark mechanical/unoccupied floor; average ~30% lit windows across the facade
+    const isDarkFloor = rand() < 0.14;
+    const floorLitProb = isDarkFloor ? 0.04 : 0.18 + rand() * 0.28;
     for (let c = 0; c < cols; c++) {
       const px = c * cellW + 5;
       const py = r * cellH + 5;
@@ -428,14 +430,17 @@ function createGlassTowerTextures(seedOffset: number): {
       rCtx.fillStyle = '#1f1f1f'; // glossy mirror-like glass
       rCtx.fillRect(px, py, pw, ph);
 
-      // Realistic lit interior windows (warm tungsten office, cool daylight monitor, soft amber)
+      // Realistic lit interior windows (~30% lit, mixed warm tungsten & cool office tones)
       if (rand() < floorLitProb) {
         const tone = rand();
-        let hex = '#f5d08a'; // warm interior
-        if (tone < 0.28) hex = '#bae6fd'; // cool office fluorescent
-        else if (tone < 0.48) hex = '#fde68a'; // soft apartment lamp
-        else if (tone > 0.92) hex = '#93c5fd'; // subtle harbor blue office
+        let hex = '#f5ca82'; // warm tungsten apartment
+        if (tone < 0.34) hex = '#b6d8f2'; // cool office LED
+        else if (tone < 0.56) hex = '#e8e2d5'; // neutral warm white
+        else if (tone < 0.84) hex = '#eab671'; // warm amber desk lamp
+        else hex = '#9fc5e8'; // pale cool monitor glow
 
+        const lum = 0.52 + rand() * 0.48;
+        emCtx.globalAlpha = lum;
         // Vertical interior blinds/depth gradient so windows look 3D, not flat solid squares
         const grad = emCtx.createLinearGradient(px, py, px, py + ph);
         grad.addColorStop(0, hex);
@@ -443,9 +448,10 @@ function createGlassTowerTextures(seedOffset: number): {
         grad.addColorStop(1, '#1e293b');
         emCtx.fillStyle = grad;
         emCtx.fillRect(px + 1, py + 1, pw - 2, ph - 2);
+        emCtx.globalAlpha = 1.0;
 
         // Subtle interior ceiling/desk sill silhouette
-        emCtx.fillStyle = 'rgba(10, 14, 22, 0.42)';
+        emCtx.fillStyle = 'rgba(10, 14, 22, 0.46)';
         emCtx.fillRect(px + 1, py + Math.floor(ph * 0.68), pw - 2, Math.floor(ph * 0.32));
       }
     }
@@ -592,15 +598,15 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     return true;
   };
 
-  const towerMatsA: THREE.Matrix4[] = [];
-  const towerMatsB: THREE.Matrix4[] = [];
+  const towerBuckets: THREE.Matrix4[][] = [[], [], [], []];
+  let totalTowers = 0;
   const rooftopMats: THREE.Matrix4[] = [];
   const steelGantryMats: THREE.Matrix4[] = [];
   const cyanNeonMats: THREE.Matrix4[] = [];
   const magentaNeonMats: THREE.Matrix4[] = [];
 
   for (let i = 0; i < 160; i++) {
-    if (towerMatsA.length + towerMatsB.length >= 44) break;
+    if (totalTowers >= 44) break;
     const bx = centerX + (seededRand() - 0.5) * 520;
     const bz = centerZ + (seededRand() - 0.5) * 480;
     const w = 14 + seededRand() * 14;
@@ -615,8 +621,8 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     dummy.rotation.set(0, yaw, 0);
     dummy.scale.set(w, h, d);
     dummy.updateMatrix();
-    if (i % 2 === 0) towerMatsA.push(dummy.matrix.clone());
-    else towerMatsB.push(dummy.matrix.clone());
+    towerBuckets[totalTowers % 4].push(dummy.matrix.clone());
+    totalTowers++;
 
     // Architectural rooftop mechanical penthouse / parapet trim
     dummy.position.set(bx, by + h + 1.1, bz);
@@ -662,8 +668,10 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
   };
-  mountGlassTowers(towerMatsA, 1, '#94a3b8');
-  mountGlassTowers(towerMatsB, 2, '#64748b');
+  mountGlassTowers(towerBuckets[0], 1, '#94a3b8');
+  mountGlassTowers(towerBuckets[1], 2, '#64748b');
+  mountGlassTowers(towerBuckets[2], 3, '#7b8796');
+  mountGlassTowers(towerBuckets[3], 4, '#566170');
 
   if (rooftopMats.length > 0) {
     const roofMat = own(new THREE.MeshStandardMaterial({
