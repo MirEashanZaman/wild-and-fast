@@ -205,9 +205,9 @@ export function RaceHUD({
               initial={{ y: -12, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: -12, opacity: 0 }}
-              className="flex items-center gap-2 rounded-xl border border-amber-400/80 bg-amber-950/90 px-5 py-2 font-display text-lg font-bold tracking-widest text-amber-200 uppercase backdrop-blur-md"
+              className="flex items-center gap-2 rounded-xl border-2 border-white bg-amber-400 px-6 py-2.5 font-display text-lg font-extrabold tracking-widest text-neutral-950 uppercase shadow-[0_6px_28px_rgba(0,0,0,0.85)]"
             >
-              <AlertTriangle className="h-5 w-5 text-amber-400" />
+              <AlertTriangle className="h-5 w-5 text-neutral-950" />
               Off Track — Resetting in {telemetry.offTrackSeconds}s
             </motion.div>
           )}
