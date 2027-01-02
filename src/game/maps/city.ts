@@ -60,7 +60,7 @@ function buildCityWetZones(): SurfaceZone[] {
   });
 }
 
-/** Lightweight neon lane-marking emissiveMap layered over photoscanned KTX2 asphalt_02 */
+/** Realistic reflective road lane markings (white shoulders, dashed lane dividers, amber center line) */
 function createCityRoadEmissiveMap(): THREE.CanvasTexture {
   const size = 256;
   const emC = document.createElement('canvas');
@@ -70,25 +70,74 @@ function createCityRoadEmissiveMap(): THREE.CanvasTexture {
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, size, size);
 
-  // Outer cyan neon edge lines
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(Math.floor(size * 0.06), 0, Math.max(2, Math.floor(size * 0.025)), size);
-  ctx.fillRect(Math.floor(size * 0.915), 0, Math.max(2, Math.floor(size * 0.025)), size);
+  // Crisp reflective white outer edge lines
+  ctx.fillStyle = '#dce4ee';
+  ctx.fillRect(Math.floor(size * 0.045), 0, Math.max(2, Math.floor(size * 0.02)), size);
+  ctx.fillRect(Math.floor(size * 0.935), 0, Math.max(2, Math.floor(size * 0.02)), size);
 
-  // Dashed amber center divider
-  ctx.fillStyle = '#fbbf24';
+  // Subtle dashed white inner lane dividers (left & right lanes)
+  ctx.fillStyle = '#b6c2d0';
   const dashCount = 6;
   for (let i = 0; i < dashCount; i++) {
     const y0 = Math.floor((i / dashCount) * size);
-    const h = Math.floor((0.52 / dashCount) * size);
-    ctx.fillRect(Math.floor(size * 0.488), y0, Math.max(2, Math.floor(size * 0.024)), h);
+    const h = Math.floor((0.46 / dashCount) * size);
+    ctx.fillRect(Math.floor(size * 0.275), y0, Math.max(2, Math.floor(size * 0.014)), h);
+    ctx.fillRect(Math.floor(size * 0.711), y0, Math.max(2, Math.floor(size * 0.014)), h);
   }
+
+  // Double amber center divider
+  ctx.fillStyle = '#e5a93c';
+  ctx.fillRect(Math.floor(size * 0.483), 0, Math.max(2, Math.floor(size * 0.012)), size);
+  ctx.fillRect(Math.floor(size * 0.505), 0, Math.max(2, Math.floor(size * 0.012)), size);
 
   const tex = new THREE.CanvasTexture(emC);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 115);
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Tiled urban concrete sidewalk texture with expansion joints */
+function createSidewalkTileTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#6f7987';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle concrete slab tonal variation + expansion joint seams
+  const tiles = 4;
+  const step = size / tiles;
+  for (let ty = 0; ty < tiles; ty++) {
+    for (let tx = 0; tx < tiles; tx++) {
+      const v = 104 + ((tx * 7 + ty * 13) % 14);
+      ctx.fillStyle = `rgb(${v}, ${v + 4}, ${v + 10})`;
+      ctx.fillRect(tx * step + 2, ty * step + 2, step - 4, step - 4);
+    }
+  }
+  ctx.strokeStyle = '#3f4752';
+  ctx.lineWidth = 3;
+  for (let i = 0; i <= tiles; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * step, 0);
+    ctx.lineTo(i * step, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i * step);
+    ctx.lineTo(size, i * step);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 160);
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -99,11 +148,11 @@ function createPhotoscannedCityTerrainMaterial(): {
   dispose: () => void;
 } {
   const mat = new THREE.MeshStandardMaterial({
-    color: '#52627a',
+    color: '#667385',
     normalScale: new THREE.Vector2(1.25, 1.25),
-    roughness: 0.78,
+    roughness: 0.82,
     aoMapIntensity: 0.85,
-    metalness: 0.16,
+    metalness: 0.12,
   });
   const opts = { repeatX: 48, repeatY: 48, anisotropy: 4 };
   const hDiff = loadKTX2Texture('/assets/textures/city/concrete_floor_02_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
@@ -132,13 +181,13 @@ function createPhotoscannedCityRoadMaterial(): {
 } {
   const emissiveMap = createCityRoadEmissiveMap();
   const mat = new THREE.MeshStandardMaterial({
-    color: '#5a6473',
+    color: '#323842',
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughness: 0.72,
     aoMapIntensity: 0.88,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap,
-    emissiveIntensity: 0.24,
+    emissiveIntensity: 0.22,
     metalness: 0.14,
     envMapIntensity: 2.2,
     polygonOffset: true,
@@ -446,6 +495,80 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   const roadHalfWidth = roadWidth * 0.5;
   const [centerX, centerZ] = terrainCenter;
   const dummy = new THREE.Object3D();
+
+  // 0. Continuous Raised Concrete Curbs & Paved Sidewalks along both sides of the circuit (2 draw calls)
+  {
+    const segs = 180;
+    const curbW = 0.42;
+    const curbH = 0.16;
+    const walkW = 3.1;
+
+    const buildRibbon = (innerOff: number, outerOff: number, yInner: number, yOuter: number) => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      let vIdx = 0;
+
+      for (const side of [-1, 1]) {
+        const baseV = vIdx;
+        for (let i = 0; i <= segs; i++) {
+          const t = (i % segs) / segs;
+          const pt = curve.getPointAt(t);
+          const tan = curve.getTangentAt(t).normalize();
+          const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+
+          const pIn = pt.clone().addScaledVector(right, side * innerOff);
+          const pOut = pt.clone().addScaledVector(right, side * outerOff);
+          positions.push(pIn.x, pt.y + yInner, pIn.z);
+          positions.push(pOut.x, pt.y + yOuter, pOut.z);
+          const v = i / segs;
+          uvs.push(0, v, 1, v);
+          vIdx += 2;
+        }
+        for (let i = 0; i < segs; i++) {
+          const a = baseV + i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          if (side > 0) {
+            indices.push(a, c, b, b, c, d);
+          } else {
+            indices.push(a, b, c, b, d, c);
+          }
+        }
+      }
+      const geo = own(new THREE.BufferGeometry());
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Raised beveled curb lip right at the asphalt edge
+    const curbGeo = buildRibbon(roadHalfWidth - 0.05, roadHalfWidth + curbW, 0.04, curbH);
+    const curbMat = own(new THREE.MeshStandardMaterial({
+      color: '#8e99a8',
+      roughness: 0.72,
+      metalness: 0.08,
+    }));
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.receiveShadow = true;
+    group.add(curbMesh);
+
+    // Paved tiled concrete sidewalk flanking both sides of the circuit
+    const walkGeo = buildRibbon(roadHalfWidth + curbW, roadHalfWidth + curbW + walkW, curbH, curbH - 0.02);
+    const walkTex = own(createSidewalkTileTexture());
+    const walkMat = own(new THREE.MeshStandardMaterial({
+      map: walkTex,
+      roughness: 0.76,
+      metalness: 0.06,
+      envMapIntensity: 0.7,
+    }));
+    const walkMesh = new THREE.Mesh(walkGeo, walkMat);
+    walkMesh.receiveShadow = true;
+    group.add(walkMesh);
+  }
 
   // 1. Realistic PBR Glass & Steel Roadside Skyscrapers (strict 4-corner road clearance check!)
   const seededRand = mulberry32(2077);
