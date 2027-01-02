@@ -18,6 +18,8 @@ interface RaceHUDProps {
   onCycleCamera: () => void;
   onCycleQuality: () => void;
   onToggleMotionBlur: () => void;
+  onToggleCameraShake: () => void;
+  onToggleLensDrops: () => void;
   onResetVehicle: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
@@ -29,6 +31,8 @@ export function RaceHUD({
   onCycleCamera,
   onCycleQuality,
   onToggleMotionBlur,
+  onToggleCameraShake,
+  onToggleLensDrops,
   onResetVehicle,
   onToggleMute,
   onTogglePause,
@@ -165,6 +169,26 @@ export function RaceHUD({
               }`}
             >
               MB {telemetry.motionBlurEnabled && telemetry.quality !== 'low' ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={onToggleCameraShake}
+              title="Toggle Camera Speed & Impact Shake ON/OFF"
+              className={`hud-panel flex h-10 cursor-pointer items-center justify-center rounded-xl px-2 font-mono text-[10px] font-bold tracking-wider uppercase transition hover:border-amber-400/60 ${
+                telemetry.cameraShakeEnabled ? 'text-amber-200' : 'text-amber-100/45'
+              }`}
+            >
+              SHK {telemetry.cameraShakeEnabled ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={onToggleLensDrops}
+              title="Toggle Rain Lens Drops ON/OFF"
+              className={`hud-panel flex h-10 cursor-pointer items-center justify-center rounded-xl px-2 font-mono text-[10px] font-bold tracking-wider uppercase transition hover:border-amber-400/60 ${
+                telemetry.lensDropsEnabled && telemetry.quality !== 'low'
+                  ? 'text-sky-200'
+                  : 'text-amber-100/45'
+              }`}
+            >
+              DRP {telemetry.lensDropsEnabled && telemetry.quality !== 'low' ? 'ON' : 'OFF'}
             </button>
             <IconButton onClick={onCycleCamera} title="Switch Camera (C)">
               <Camera className="h-4 w-4" />
