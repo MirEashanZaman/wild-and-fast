@@ -410,8 +410,13 @@ export class DesertRacingEngine {
       const ht = mapCfg.lighting.colorGrade.highlightTint ?? [1.05, 1.00, 0.92];
       this.colorGradePass.uniforms.uShadowTint.value.set(st[0], st[1], st[2]);
       this.colorGradePass.uniforms.uHighlightTint.value.set(ht[0], ht[1], ht[2]);
+      const isNight = mapCfg.id === 'city';
       this.colorGradePass.uniforms.uVolumetricFogStrength.value =
-        this.quality === 'low' ? 0.0 : this.quality === 'medium' ? 0.22 : 0.32;
+        this.quality === 'low'
+          ? 0.0
+          : this.quality === 'medium'
+            ? isNight ? 0.05 : 0.22
+            : isNight ? 0.08 : 0.32;
     }
 
     if (mapCfg.sky.hdriUrl) {
@@ -629,8 +634,13 @@ export class DesertRacingEngine {
     this.colorGradePass.enabled = preset !== 'low';
     this.colorGradePass.uniforms.uHeatStrength.value =
       this.activeMap.lighting.colorGrade.heatStrength[preset];
+    const isNight = this.activeMap.id === 'city';
     this.colorGradePass.uniforms.uVolumetricFogStrength.value =
-      preset === 'low' ? 0.0 : preset === 'medium' ? 0.22 : 0.32;
+      preset === 'low'
+        ? 0.0
+        : preset === 'medium'
+          ? isNight ? 0.05 : 0.22
+          : isNight ? 0.08 : 0.32;
     this.scene.environmentIntensity = this.activeMap.sky.envIntensity[preset];
 
     const w = this.container.clientWidth;
