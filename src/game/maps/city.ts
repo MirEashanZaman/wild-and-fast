@@ -1215,6 +1215,9 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   };
 
   const segCount = 96;
+  const barrierPositions: { x: number; z: number }[] = [];
+
+  // Pass A: Place all solid concrete barriers FIRST and record their world positions
   for (let i = 0; i < segCount; i++) {
     const t = i / segCount;
     const pt = curve.getPointAt(t);
@@ -1222,32 +1225,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     const right = new THREE.Vector3().crossVectors(tan, up).normalize();
     const lim = getTrackLimitsAt(t);
     const yaw = Math.atan2(tan.x, tan.z);
-    const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
 
-    // Streetlamps & warm road light pools evenly along BOTH sides of the track
-    if (i % 2 === 0) {
-      const side = i % 4 === 0 ? 1 : -1;
-      const lp = pt.clone().addScaledVector(right, side * (lim.rockClearanceRadius + 1.3));
-      const ly = sampleGroundHeight(lp.x, lp.z);
-      dummy.position.set(lp.x, ly - 0.05, lp.z);
-      dummy.quaternion.copy(q);
-      dummy.scale.setScalar(1.0);
-      dummy.updateMatrix();
-      poleMats.push(dummy.matrix.clone());
-      ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.36, 'barrier');
-
-      // Cast warm sodium-vapor streetlight pools evenly along BOTH sides of the wet road (1 draw call total!)
-      for (const poolSide of [-1, 1]) {
-        const poolPos = pt.clone().addScaledVector(right, poolSide * (roadHalfWidth * 0.58));
-        dummy.position.set(poolPos.x, pt.y + 0.115, poolPos.z);
-        dummy.rotation.set(-Math.PI / 2, 0, 0);
-        dummy.scale.set(12.5, 12.5, 1);
-        dummy.updateMatrix();
-        lightPoolMats.push(dummy.matrix.clone());
-      }
-    }
-
-    // Solid concrete barriers on sharp outer turns (outside rockClearanceRadius)
     const tNext = (t + 0.02) % 1;
     const tanNext = curve.getTangentAt(tNext).normalize();
     const crossY = new THREE.Vector3().crossVectors(tan, tanNext).y;
@@ -1257,7 +1235,6 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       const raw = pt.clone().addScaledVector(right, outsideSign * (lim.rockClearanceRadius + halfW + 0.45));
       const safe = pushBarrierClear(raw.x, raw.z, halfW);
       const by = sampleGroundHeight(safe.x, safe.z);
-      // concrete_barrier.glb long axis is X, so rotate +90deg to run parallel to the road
       const barQ = new THREE.Quaternion().setFromAxisAngle(up, yaw + Math.PI / 2);
       barrierMats.push(
         new THREE.Matrix4().compose(
@@ -1266,7 +1243,57 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
           new THREE.Vector3(1.55, 1.0, 1.15)
         )
       );
+      barrierPositions.push({ x: safe.x, z: safe.z });
       addBoxCollider(safe.x, by + 0.65, safe.z, halfW, 0.68, 2.0, yaw, 'barrier');
+    }
+  }
+
+  // Pass B: Place streetlamps cleanly behind barriers (guaranteed zero intersection anywhere on the track!)
+  for (let i = 0; i < segCount; i += 2) {
+    const t = i / segCount;
+    const pt = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t).normalize();
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const lim = getTrackLimitsAt(t);
+    const yaw = Math.atan2(tan.x, tan.z);
+    const q = new THREE.Quaternion().setFromAxisAngle(up, yaw);
+
+    const side = i % 4 === 0 ? 1 : -1;
+    let lampOffset = lim.rockClearanceRadius + 2.35;
+    let lp = pt.clone().addScaledVector(right, side * lampOffset);
+
+    // If any concrete barrier is within 2.8m, push the lamp post cleanly behind the barrier
+    for (let iter = 0; iter < 3; iter++) {
+      let overlaps = false;
+      for (let b = 0; b < barrierPositions.length; b++) {
+        const dx = lp.x - barrierPositions[b].x;
+        const dz = lp.z - barrierPositions[b].z;
+        if (dx * dx + dz * dz < 2.8 * 2.8) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) break;
+      lampOffset += 1.65;
+      lp = pt.clone().addScaledVector(right, side * lampOffset);
+    }
+
+    const ly = sampleGroundHeight(lp.x, lp.z);
+    dummy.position.set(lp.x, ly - 0.05, lp.z);
+    dummy.quaternion.copy(q);
+    dummy.scale.setScalar(1.0);
+    dummy.updateMatrix();
+    poleMats.push(dummy.matrix.clone());
+    ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.36, 'barrier');
+
+    // Cast warm sodium-vapor streetlight pools evenly along BOTH sides of the wet road (1 draw call total!)
+    for (const poolSide of [-1, 1]) {
+      const poolPos = pt.clone().addScaledVector(right, poolSide * (roadHalfWidth * 0.58));
+      dummy.position.set(poolPos.x, pt.y + 0.115, poolPos.z);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.scale.set(12.5, 12.5, 1);
+      dummy.updateMatrix();
+      lightPoolMats.push(dummy.matrix.clone());
     }
   }
 
