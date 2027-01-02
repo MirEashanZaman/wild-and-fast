@@ -3,9 +3,12 @@ import type JoltTypes from 'jolt-physics';
 
 export type JoltAPI = typeof JoltTypes;
 
-export const LAYER_NON_MOVING = 0;
-export const LAYER_MOVING = 1;
-const NUM_OBJECT_LAYERS = 2;
+export const LAYER_TERRAIN = 0;
+export const LAYER_NON_MOVING = LAYER_TERRAIN;
+export const LAYER_OBSTACLE = 1;
+export const LAYER_MOVING = 2;
+export const LAYER_WHEEL_CAST = 3;
+const NUM_OBJECT_LAYERS = 4;
 
 let cachedJoltPromise: Promise<JoltAPI> | null = null;
 
@@ -30,7 +33,7 @@ export class JoltPhysicsWorld {
   private staticBodyIds: number[] = [];
   private disposed = false;
 
-  constructor(jolt: JoltAPI, gravityY = -14.5) {
+  constructor(jolt: JoltAPI, gravityY = -17.5) {
     this.jolt = jolt;
 
     const settings = new jolt.JoltSettings();
@@ -38,16 +41,24 @@ export class JoltPhysicsWorld {
     settings.mMaxBodyPairs = 4096;
     settings.mMaxContactConstraints = 4096;
 
-    // 2 object layers: NON_MOVING (terrain/rocks/gates) & MOVING (player/AI vehicles)
+    // 4 object layers:
+    // - TERRAIN (0): ground/road mesh
+    // - OBSTACLE (1): rocks, gates, barriers, trees, buildings, fences
+    // - MOVING (2): player & AI vehicle chassis (collides with terrain, obstacles, and other cars)
+    // - WHEEL_CAST (3): wheel suspension raycasts — ONLY hits TERRAIN so props/gates/cars NEVER launch wheels!
     const objectFilter = new jolt.ObjectLayerPairFilterTable(NUM_OBJECT_LAYERS);
-    objectFilter.EnableCollision(LAYER_NON_MOVING, LAYER_MOVING);
+    objectFilter.EnableCollision(LAYER_TERRAIN, LAYER_MOVING);
+    objectFilter.EnableCollision(LAYER_OBSTACLE, LAYER_MOVING);
     objectFilter.EnableCollision(LAYER_MOVING, LAYER_MOVING);
+    objectFilter.EnableCollision(LAYER_TERRAIN, LAYER_WHEEL_CAST);
 
     const bpInterface = new jolt.BroadPhaseLayerInterfaceTable(NUM_OBJECT_LAYERS, 2);
     const bpNonMoving = new jolt.BroadPhaseLayer(0);
     const bpMoving = new jolt.BroadPhaseLayer(1);
-    bpInterface.MapObjectToBroadPhaseLayer(LAYER_NON_MOVING, bpNonMoving);
+    bpInterface.MapObjectToBroadPhaseLayer(LAYER_TERRAIN, bpNonMoving);
+    bpInterface.MapObjectToBroadPhaseLayer(LAYER_OBSTACLE, bpNonMoving);
     bpInterface.MapObjectToBroadPhaseLayer(LAYER_MOVING, bpMoving);
+    bpInterface.MapObjectToBroadPhaseLayer(LAYER_WHEEL_CAST, bpMoving);
     jolt.destroy(bpNonMoving);
     jolt.destroy(bpMoving);
 
@@ -144,8 +155,8 @@ export class JoltPhysicsWorld {
     z: number,
     halfHeight: number,
     radius: number,
-    friction = 0.45,
-    restitution = 0.22
+    friction = 0.38,
+    restitution = 0.04
   ): number {
     const j = this.jolt;
     const shape = new j.CylinderShape(halfHeight, radius, 0.05);
@@ -156,7 +167,7 @@ export class JoltPhysicsWorld {
       pos,
       rot,
       j.EMotionType_Static,
-      LAYER_NON_MOVING
+      LAYER_OBSTACLE
     );
     settings.mFriction = friction;
     settings.mRestitution = restitution;
@@ -176,8 +187,8 @@ export class JoltPhysicsWorld {
     y: number,
     z: number,
     radius: number,
-    friction = 0.5,
-    restitution = 0.2
+    friction = 0.38,
+    restitution = 0.04
   ): number {
     const j = this.jolt;
     const shape = new j.SphereShape(radius);
@@ -188,7 +199,7 @@ export class JoltPhysicsWorld {
       pos,
       rot,
       j.EMotionType_Static,
-      LAYER_NON_MOVING
+      LAYER_OBSTACLE
     );
     settings.mFriction = friction;
     settings.mRestitution = restitution;
@@ -211,8 +222,8 @@ export class JoltPhysicsWorld {
     hy: number,
     hz: number,
     yawRad: number,
-    friction = 0.45,
-    restitution = 0.25
+    friction = 0.38,
+    restitution = 0.04
   ): number {
     const j = this.jolt;
     const halfExt = new j.Vec3(hx, hy, hz);
@@ -226,7 +237,7 @@ export class JoltPhysicsWorld {
       pos,
       rot,
       j.EMotionType_Static,
-      LAYER_NON_MOVING
+      LAYER_OBSTACLE
     );
     settings.mFriction = friction;
     settings.mRestitution = restitution;
