@@ -132,20 +132,85 @@ function createPhotoscannedCityRoadMaterial(): {
 } {
   const emissiveMap = createCityRoadEmissiveMap();
   const mat = new THREE.MeshStandardMaterial({
-    color: '#6b788c',
-    normalScale: new THREE.Vector2(1.05, 1.05),
-    roughness: 0.56,
-    aoMapIntensity: 0.85,
+    color: '#5a6473',
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.72,
+    aoMapIntensity: 0.88,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap,
     emissiveIntensity: 0.24,
-    metalness: 0.24,
-    envMapIntensity: 1.55,
+    metalness: 0.14,
+    envMapIntensity: 2.2,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const opts = { repeatX: 2, repeatY: 115, anisotropy: 8 };
+
+  // World-space rain puddle variation: glossy dark mirror puddles (roughness ~0.055, flat normals)
+  // contrasting against damp micro-textured asphalt (cheap PMREM HDRI reflections, 0 extra passes!)
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vWetRoadWorldPos;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vWetRoadWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vWetRoadWorldPos;
+        float wetHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float wetNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(wetHash(i), wetHash(i + vec2(1.0, 0.0)), u.x),
+            mix(wetHash(i + vec2(0.0, 1.0)), wetHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float computePuddleMask(vec2 xz) {
+          float n1 = wetNoise(xz * 0.065);
+          float n2 = wetNoise(xz * 0.19 + vec2(13.7, -7.4));
+          return smoothstep(0.49, 0.71, n1 * 0.68 + n2 * 0.32);
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float roadPuddle = computePuddleMask(vWetRoadWorldPos.xz);
+        // Standing rain puddles darken porous wet asphalt noticeably
+        diffuseColor.rgb *= mix(0.86, 0.54, roadPuddle);`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        // Damp asphalt (~0.30..0.44) vs mirror-slick standing puddles (~0.055)
+        roughnessFactor = mix(roughnessFactor * 0.52, 0.055, roadPuddle);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+          mapN.xy *= normalScale * (1.0 - roadPuddle * 0.88);
+          normal = normalize( tbn * mapN );
+        #endif`
+      );
+  };
+  mat.customProgramCacheKey = () => 'city-wet-asphalt-puddles-v1';
+  mat.needsUpdate = true;
+
+  const opts = { repeatX: 2, repeatY: 115, anisotropy: 12 };
   const hDiff = loadKTX2Texture('/assets/textures/city/asphalt_02_diff_1k.ktx2', '', { ...opts, isColor: true }, (t) => { mat.map = t; mat.needsUpdate = true; });
   const hNor = loadKTX2Texture('/assets/textures/city/asphalt_02_nor_1k.ktx2', '', { ...opts, isColor: false, isNormal: true }, (t) => { mat.normalMap = t; mat.needsUpdate = true; });
   const hRough = loadKTX2Texture('/assets/textures/city/asphalt_02_rough_1k.ktx2', '', { ...opts, isColor: false }, (t) => { mat.roughnessMap = t; mat.needsUpdate = true; });
