@@ -924,6 +924,12 @@ export function createColorGradePass(): ShaderPass {
       uVignette: { value: 0.18 },
       uShadowTint: { value: new THREE.Vector3(0.95, 0.96, 1.03) },
       uHighlightTint: { value: new THREE.Vector3(1.05, 1.00, 0.92) },
+      uLensRainStrength: { value: 0.0 },
+      uLensCenterClear: { value: 0.30 },
+      uLensRefraction: { value: 0.011 },
+      uLensHighlight: { value: 0.24 },
+      uSpeedNorm: { value: 0.0 },
+      uSpeedLinesStrength: { value: 0.0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -948,10 +954,80 @@ export function createColorGradePass(): ShaderPass {
       uniform float uVignette;
       uniform vec3 uShadowTint;
       uniform vec3 uHighlightTint;
+      uniform float uLensRainStrength;
+      uniform float uLensCenterClear;
+      uniform float uLensRefraction;
+      uniform float uLensHighlight;
+      uniform float uSpeedNorm;
+      uniform float uSpeedLinesStrength;
       varying vec2 vUv;
+
+      float cgHash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      // Cheap single-layer procedural lens droplet (slides down when slow, streaks outward at speed)
+      vec3 evalLensDropLayer(vec2 uv, float scale, float t, float speedNorm, float seed) {
+        vec2 aspect = vec2(1.77, 1.0);
+        vec2 centered = (uv - 0.5) * aspect;
+        float r = length(centered);
+        vec2 radDir = centered / max(r, 0.001);
+
+        // Blend downward gravity slide (slow) into outward radial streak (fast)
+        vec2 flowDir = normalize(mix(vec2(0.0, -1.0), radDir, smoothstep(0.15, 0.78, speedNorm)));
+        vec2 flowPerp = vec2(-flowDir.y, flowDir.x);
+
+        // Project onto flow-aligned coordinates so droplets elongate naturally along motion
+        float stretch = mix(1.0, 2.8, speedNorm);
+        vec2 p = vec2(dot(centered, flowPerp) * scale, dot(centered, flowDir) * (scale / stretch));
+        p.y -= t * mix(0.55, 2.35, speedNorm) + seed * 7.3;
+
+        vec2 cell = floor(p);
+        vec2 f = fract(p) - 0.5;
+        float h = cgHash21(cell + seed * 19.7);
+
+        // Spawn more drops as speed rises
+        float spawnChance = mix(0.24, 0.52, speedNorm);
+        if (h > spawnChance) return vec3(0.0);
+
+        float lifePhase = fract(t * (0.28 + h * 0.42) + h * 6.28);
+        float fade = smoothstep(0.0, 0.14, lifePhase) * (1.0 - smoothstep(0.55, 1.0, lifePhase));
+
+        vec2 jitter = vec2(cgHash21(cell + 3.1) - 0.5, cgHash21(cell + 9.4) - 0.5) * 0.42;
+        vec2 d = f - jitter;
+        // Elongated teardrop/streak profile
+        float dropDist = length(vec2(d.x * 1.45, d.y * 0.92));
+        float dropRadius = 0.12 + h * 0.09;
+        float mask = smoothstep(dropRadius, dropRadius * 0.25, dropDist) * fade;
+        // Soft fading trailing streak behind fast drops
+        float trail = smoothstep(0.08, 0.0, abs(d.x)) * smoothstep(-0.45, 0.0, d.y) * smoothstep(0.04, -0.02, d.y) * speedNorm * fade * 0.55;
+        float total = clamp(mask + trail, 0.0, 1.0);
+        return vec3(d * mask, total);
+      }
 
       void main() {
         vec2 sampleUv = vUv;
+        float lensDropSpec = 0.0;
+
+        // Effect A: Cheap procedural Rain on Camera Lens (masked out of center & HUD corners!)
+        if (uLensRainStrength > 0.005) {
+          vec2 cDelta = (vUv - 0.5) * vec2(1.45, 1.0);
+          float cRad = length(cDelta);
+          float centerMask = smoothstep(uLensCenterClear, uLensCenterClear + 0.28, cRad);
+          // Keep top-left, top-right, bottom-left, bottom-right HUD panels clean
+          float hudClear = smoothstep(0.04, 0.16, vUv.y) * smoothstep(0.96, 0.84, vUv.y);
+          float edgeMask = centerMask * hudClear;
+
+          if (edgeMask > 0.005) {
+            vec3 d1 = evalLensDropLayer(vUv, 14.0, uTime, uSpeedNorm, 1.0);
+            vec3 d2 = evalLensDropLayer(vUv + vec2(0.37, 0.19), 22.0, uTime * 1.15, uSpeedNorm, 2.0);
+            vec2 refr = (d1.xy + d2.xy * 0.7) * edgeMask * uLensRainStrength;
+            sampleUv += refr * uLensRefraction;
+            lensDropSpec = clamp((d1.z + d2.z * 0.75) * edgeMask * uLensRainStrength, 0.0, 1.0);
+          }
+        }
 
         // Subtle rising desert heat shimmer along the distant horizon band
         if (uHeatStrength > 0.001) {
@@ -1006,6 +1082,26 @@ export function createColorGradePass(): ShaderPass {
         // Saturation lift
         vec3 gray = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
         col = mix(gray, col, uSaturation);
+
+        // Subtle bright specular rim on camera-lens rain droplets
+        if (lensDropSpec > 0.004) {
+          col += vec3(0.78, 0.86, 0.96) * lensDropSpec * uLensHighlight;
+        }
+
+        // Effect B: Faint outer-edge radial speed lines at very high speed or NOS
+        if (uSpeedLinesStrength > 0.004) {
+          vec2 p = vUv - 0.5;
+          float r = length(p * vec2(1.25, 1.0));
+          float edgeBand = smoothstep(0.46, 0.78, r);
+          if (edgeBand > 0.002) {
+            float ang = atan(p.y, p.x);
+            float sector = floor(ang * 38.0);
+            float sHash = cgHash21(vec2(sector, floor(uTime * 14.0)));
+            float streak = step(0.74, sHash) * smoothstep(0.42, 0.0, abs(fract(ang * 38.0) - 0.5));
+            float radialPulse = 0.55 + 0.45 * sin(r * 28.0 - uTime * 42.0 + sHash * 6.28);
+            col += vec3(0.86, 0.93, 1.0) * streak * radialPulse * edgeBand * uSpeedLinesStrength;
+          }
+        }
 
         // Subtle cinematic lens vignette
         float d = length(vUv - 0.5);
