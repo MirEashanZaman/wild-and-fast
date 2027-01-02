@@ -6,13 +6,13 @@ export const SPEED_AND_LENS_CONFIG = {
   // --- A) Rain on the Camera Lens (single full-screen post shader, 0 extra passes) ---
   lensRain: {
     /** Overall intensity multiplier on rainy maps (0..1) */
-    baseStrength: 0.85,
-    /** UV refraction offset inside droplets */
-    refraction: 0.011,
-    /** Specular rim highlight brightness on droplets */
-    highlight: 0.24,
-    /** Inner screen radius kept completely clear of droplets (center visibility) */
-    centerClearRadius: 0.30,
+    baseStrength: 0.90,
+    /** UV refraction offset inside transparent water droplets */
+    refraction: 0.024,
+    /** Thin one-sided rim highlight brightness on water droplets */
+    highlight: 0.42,
+    /** Inner screen radius kept completely clear so drops stay near screen edges */
+    centerClearRadius: 0.44,
   },
 
   // --- B) Sense of Speed (Camera FOV, position lag, light shake, rain stretch, edge speed lines) ---
