@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { loadKTX2Texture } from '../ktx2';
-import { createVolumetricShaftMaterial, createWaterCausticsMaterial } from '../shaders';
+import { createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp, mountWaterShoreline } from './glbInstancer';
 import type {
   MapConfig,
@@ -347,7 +347,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
     sunColor: '#cbd5e1',
     sunIntensity: 0.84,
     exposure: 0.76,
-    enableLightShafts: true,
+    enableLightShafts: false,
     colorGrade: {
       exposure: 0.90,
       contrast: 1.10,
@@ -1387,21 +1387,8 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     own
   );
 
-  // 5. Volumetric Neon-Blue / Moonlight Shafts (5 additive skybeams, auto-disabled on Low)
+  // 5. No artificial skybeams on night city (removes long tilted cylinder beams across the night sky)
   const lightShafts: THREE.Mesh[] = [];
-  const shaftMat = own(createVolumetricShaftMaterial('#64748b', 0.05));
-  const shaftGeo = own(new THREE.CylinderGeometry(4.0, 14.0, 96, 12, 1, true));
-  const shaftTs = [0.06, 0.25, 0.48, 0.68, 0.88];
-  for (let i = 0; i < shaftTs.length; i++) {
-    const pt = curve.getPointAt(shaftTs[i]);
-    const shaft = new THREE.Mesh(shaftGeo, shaftMat);
-    const side = i % 2 === 0 ? 1 : -1;
-    shaft.position.set(pt.x + side * 28, pt.y + 38, pt.z - 16);
-    shaft.rotation.z = side * 0.16;
-    shaft.renderOrder = 3;
-    group.add(shaft);
-    lightShafts.push(shaft);
-  }
 
   // 6. Urban Boulevard Ornamental Trees with Nocturnal Backlit SSS (14 well-spaced trees = -207k tris!)
   const boulevardTreeMats: THREE.Matrix4[] = [];
@@ -1454,7 +1441,6 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     },
     updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => {
       basinCausticsMat.uniforms.uTime.value = timeSec;
-      shaftMat.uniforms.uTime.value = timeSec;
       if (cameraPos) {
         // Update 2-tier building LOD every 0.25s (keeps HIGH FPS 50+!)
         if (timeSec - lastLodSec >= 0.25) {
