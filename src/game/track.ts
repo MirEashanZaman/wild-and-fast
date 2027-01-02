@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { JoltPhysicsWorld } from './physics';
 import {
   createAlpineBoostPadTexture,
@@ -697,35 +698,56 @@ function buildCheckpointGate(
 
   if (index !== 0) {
     const pillarH = 7.4;
-    const strutGeo = own(new THREE.CylinderGeometry(isAlpine ? 0.16 : 0.11, isAlpine ? 0.20 : 0.11, pillarH, 8));
-    const braceGeo = own(new THREE.BoxGeometry(0.12, 0.12, 1.05));
-    const baseGeo = own(
-      isAlpine
-        ? new THREE.CylinderGeometry(0.58, 0.74, 1.15, 8)
-        : new THREE.BoxGeometry(1.15, 0.95, 1.55)
-    );
+    const strutGeo = new THREE.CylinderGeometry(isAlpine ? 0.16 : 0.11, isAlpine ? 0.20 : 0.11, pillarH, 8);
+    const braceGeo = new THREE.BoxGeometry(0.12, 0.12, 1.05);
+    const baseGeo = isAlpine
+      ? new THREE.CylinderGeometry(0.58, 0.74, 1.15, 8)
+      : new THREE.BoxGeometry(1.15, 0.95, 1.55);
+
+    const baseParts: THREE.BufferGeometry[] = [];
+    const trussParts: THREE.BufferGeometry[] = [];
 
     for (const side of [-1, 1]) {
       const xPos = side * halfW;
-      const base = new THREE.Mesh(baseGeo, baseMat);
-      base.position.set(xPos, isAlpine ? 0.56 : 0.47, 0);
-      base.castShadow = true;
-      base.receiveShadow = true;
-      gateMesh.add(base);
+      const b = baseGeo.clone();
+      b.translate(xPos, isAlpine ? 0.56 : 0.47, 0);
+      baseParts.push(b);
 
-      const frontPost = new THREE.Mesh(strutGeo, trussMat);
-      frontPost.position.set(xPos, pillarH * 0.5, 0.42);
-      frontPost.castShadow = true;
-      const backPost = new THREE.Mesh(strutGeo, trussMat);
-      backPost.position.set(xPos, pillarH * 0.5, -0.42);
-      backPost.castShadow = true;
-      gateMesh.add(frontPost, backPost);
+      const fp = strutGeo.clone();
+      fp.translate(xPos, pillarH * 0.5, 0.42);
+      trussParts.push(fp);
+
+      const bp = strutGeo.clone();
+      bp.translate(xPos, pillarH * 0.5, -0.42);
+      trussParts.push(bp);
 
       for (let h = 1.6; h <= 6.4; h += 1.6) {
-        const brace = new THREE.Mesh(braceGeo, trussMat);
-        brace.position.set(xPos, h, 0);
-        gateMesh.add(brace);
+        const br = braceGeo.clone();
+        br.translate(xPos, h, 0);
+        trussParts.push(br);
       }
+    }
+    strutGeo.dispose();
+    braceGeo.dispose();
+    baseGeo.dispose();
+
+    const mergedBase = mergeGeometries(baseParts, false);
+    for (const g of baseParts) g.dispose();
+    if (mergedBase) {
+      own(mergedBase);
+      const baseMesh = new THREE.Mesh(mergedBase, baseMat);
+      baseMesh.castShadow = false;
+      baseMesh.receiveShadow = true;
+      gateMesh.add(baseMesh);
+    }
+
+    const mergedTruss = mergeGeometries(trussParts, false);
+    for (const g of trussParts) g.dispose();
+    if (mergedTruss) {
+      own(mergedTruss);
+      const trussMesh = new THREE.Mesh(mergedTruss, trussMat);
+      trussMesh.castShadow = false;
+      gateMesh.add(trussMesh);
     }
 
     const bannerTex = own(
@@ -742,7 +764,7 @@ function buildCheckpointGate(
     const headerGeo = own(new THREE.BoxGeometry(halfW * 2 + 1.2, 1.45, 0.65));
     const header = new THREE.Mesh(headerGeo, bannerMat);
     header.position.set(0, pillarH + 0.25, 0);
-    header.castShadow = true;
+    header.castShadow = false;
     gateMesh.add(header);
 
     const ledGeo = own(new THREE.BoxGeometry(halfW * 2 + 0.8, 0.22, 0.72));
