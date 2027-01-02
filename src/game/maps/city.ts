@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { loadKTX2Texture } from '../ktx2';
 import { createWaterCausticsMaterial } from '../shaders';
 import { mountInstancedGLBProp, mountWaterShoreline } from './glbInstancer';
@@ -1008,6 +1007,10 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     metalness: 0.15,
     envMapIntensity: 0.35,
   }));
+  const buildingsGroup = new THREE.Group();
+  buildingsGroup.name = 'city_buildings_group';
+  group.add(buildingsGroup);
+
   const buildingLod1Mesh = new THREE.InstancedMesh(
     unitBox,
     buildingLod1Mat,
@@ -1017,9 +1020,9 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   buildingLod1Mesh.castShadow = false;
   buildingLod1Mesh.receiveShadow = false;
   buildingLod1Mesh.count = 0;
-  group.add(buildingLod1Mesh);
+  buildingsGroup.add(buildingLod1Mesh);
 
-  const BUILDING_LOD_DIST_SQ = 155 * 155;
+  const BUILDING_LOD_DIST_SQ = 105 * 105;
   const updateBuildingLods = (cx: number, cz: number) => {
     let farIdx = 0;
     for (let g = 0; g < buildingLodGroups.length; g++) {
@@ -1054,12 +1057,12 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     buildingLodGroups.push(grp);
     mountInstancedGLBProp(
       url,
-      group,
+      buildingsGroup,
       entries.map((e) => e.lod0Matrix),
       {
         targetHeight,
         castShadow: false,
-        receiveShadow: true,
+        receiveShadow: false,
         onMounted: (meshes) => {
           grp.meshes = meshes;
           const startPt = curve.getPointAt(0);
@@ -1078,7 +1081,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
 
   // Distant Outer Harbor Skyline Ring (city_buildings.glb is 188m wide — keep strictly >=165m outside track!)
   const skylineRingMats: THREE.Matrix4[] = [];
-  const ringCount = 8;
+  const ringCount = 6;
   for (let i = 0; i < ringCount; i++) {
     const angle = (i / ringCount) * Math.PI * 2;
     const rx = centerX + Math.cos(angle) * 355;
@@ -1094,7 +1097,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
   if (skylineRingMats.length > 0) {
     mountInstancedGLBProp(
       '/assets/props/city_buildings.glb',
-      group,
+      buildingsGroup,
       skylineRingMats,
       {
         targetHeight: 62,
@@ -1306,7 +1309,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       {
         targetHeight: 8.8,
         castShadow: false,
-        receiveShadow: true,
+        receiveShadow: false,
         emissiveBoost: 1.8,
       },
       () => disposed,
@@ -1321,7 +1324,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       barrierMats,
       {
         targetHeight: 1.35,
-        castShadow: true,
+        castShadow: false,
         receiveShadow: true,
       },
       () => disposed,
@@ -1329,34 +1332,24 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     );
   }
 
-  // 4. Planar Reflection: Recessed Neon Harbor Basin + Wooden Pier, Boat & Breakwater Boulders
+  // 4. Recessed Neon Harbor Basin (glossy clearcoat water + Fresnel ripple caustics, zero 2nd-scene Reflector cost)
   const basinX = 95;
   const basinZ = -55;
   const basinY = sampleGroundHeight(basinX + 27, basinZ) - 0.52;
   const basinGeo = own(new THREE.CircleGeometry(24, 32));
-  const basinReflector = new Reflector(basinGeo, {
-    clipBias: 0.003,
-    textureWidth: 256,
-    textureHeight: 256,
-    color: 0x3b5998,
-  });
-  basinReflector.rotation.x = -Math.PI / 2;
-  basinReflector.position.set(basinX, basinY, basinZ);
-  group.add(basinReflector);
-  localDisposables.push({ dispose: () => basinReflector.dispose() });
 
   const basinFallbackMat = own(new THREE.MeshPhysicalMaterial({
-    color: '#1e3a5f',
-    roughness: 0.06,
-    metalness: 0.35,
+    color: '#102238',
+    roughness: 0.08,
+    metalness: 0.32,
     clearcoat: 1.0,
+    envMapIntensity: 0.9,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.92,
   }));
   const basinFallback = new THREE.Mesh(basinGeo, basinFallbackMat);
   basinFallback.rotation.x = -Math.PI / 2;
   basinFallback.position.set(basinX, basinY, basinZ);
-  basinFallback.visible = false;
   group.add(basinFallback);
 
   // Animated neon-cyan harbor water caustics overlay
@@ -1420,7 +1413,7 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       {
         targetHeight: 8.2,
         castShadow: false,
-        receiveShadow: true,
+        receiveShadow: false,
         foliageSssColor: '#38bdf8',
       },
       () => disposed,
@@ -1428,17 +1421,10 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     );
   }
 
-  let planarEnabled = true;
   let lastLodSec = -1;
-  const BASIN_REFLECT_DIST_SQ = 125 * 125;
 
   return {
     lightShafts,
-    setPlanarReflectionsEnabled: (enabled: boolean) => {
-      planarEnabled = enabled;
-      basinReflector.visible = enabled;
-      basinFallback.visible = !enabled;
-    },
     updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => {
       basinCausticsMat.uniforms.uTime.value = timeSec;
       if (cameraPos) {
@@ -1446,14 +1432,6 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
         if (timeSec - lastLodSec >= 0.25) {
           lastLodSec = timeSec;
           updateBuildingLods(cameraPos.x, cameraPos.z);
-        }
-        // Proximity-gate the expensive second-pass Reflector mirror so it only renders when near the harbor basin
-        const dx = cameraPos.x - basinX;
-        const dz = cameraPos.z - basinZ;
-        const showMirror = planarEnabled && dx * dx + dz * dz < BASIN_REFLECT_DIST_SQ;
-        if (basinReflector.visible !== showMirror) {
-          basinReflector.visible = showMirror;
-          basinFallback.visible = !showMirror;
         }
       }
     },
