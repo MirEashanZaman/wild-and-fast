@@ -379,11 +379,12 @@ export class DesertRacingEngine {
           : createDesertSkyDome();
     this.scene.add(this.fallbackSkyDome);
 
-    // Realistic HDR Sun (Desert / Snow / Rural) or Full Moon (City) positioned along sunDirection
+    // Realistic HDR Sun for daytime maps (Desert / Snow / Rural); City HDRI already has 1 real moon (avoid duplicate glow!)
     const isNightMap = mapCfg.id === 'city';
-    const celestialColor = isNightMap ? '#93c5fd' : mapCfg.lighting.sunColor;
-    this.celestialMesh = createCelestialBody(isNightMap, celestialColor);
-    this.scene.add(this.celestialMesh);
+    if (!isNightMap) {
+      this.celestialMesh = createCelestialBody(false, mapCfg.lighting.sunColor);
+      this.scene.add(this.celestialMesh);
+    }
 
     const fallbackHdri = createDesertHDRIEnvironment(this.renderer);
     this.scene.environment = fallbackHdri.envMap;
@@ -412,11 +413,11 @@ export class DesertRacingEngine {
       this.colorGradePass.uniforms.uHighlightTint.value.set(ht[0], ht[1], ht[2]);
       const isNight = mapCfg.id === 'city';
       this.colorGradePass.uniforms.uVolumetricFogStrength.value =
-        this.quality === 'low'
+        this.quality === 'low' || isNight
           ? 0.0
           : this.quality === 'medium'
-            ? isNight ? 0.05 : 0.22
-            : isNight ? 0.08 : 0.32;
+            ? 0.22
+            : 0.32;
     }
 
     if (mapCfg.sky.hdriUrl) {
@@ -636,11 +637,11 @@ export class DesertRacingEngine {
       this.activeMap.lighting.colorGrade.heatStrength[preset];
     const isNight = this.activeMap.id === 'city';
     this.colorGradePass.uniforms.uVolumetricFogStrength.value =
-      preset === 'low'
+      preset === 'low' || isNight
         ? 0.0
         : preset === 'medium'
-          ? isNight ? 0.05 : 0.22
-          : isNight ? 0.08 : 0.32;
+          ? 0.22
+          : 0.32;
     this.scene.environmentIntensity = this.activeMap.sky.envIntensity[preset];
 
     const w = this.container.clientWidth;
