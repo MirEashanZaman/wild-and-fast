@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { QualityPreset } from './types';
+import { SPEED_AND_LENS_CONFIG } from './speedFxConfig';
 
 interface SoftParticle {
   alive: boolean;
@@ -339,12 +340,16 @@ export class DesertParticleSystem {
     p.color.copy(this.nitroColor);
   }
 
-  public update(dt: number, anchorPos?: THREE.Vector3) {
+  public update(dt: number, anchorPos?: THREE.Vector3, carVelocity?: THREE.Vector3) {
     if (anchorPos && this.rainLines.visible) {
       const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
       const half = this.rainBox * 0.5;
       const activeRain = Math.min(this.rainCount, Math.floor(this.rainLines.geometry.drawRange.count / 2) || this.rainCount);
+      // Stretch rain streaks toward the camera along relative car velocity as speed rises
+      const stretchScale = SPEED_AND_LENS_CONFIG.speed.rainStretchFactor;
+      const vx = carVelocity ? carVelocity.x * stretchScale : 0;
+      const vz = carVelocity ? carVelocity.z * stretchScale : 0;
       for (let i = 0; i < activeRain; i++) {
         const d = this.rainDrops[i];
         d.x += 2.4 * dt;
@@ -360,10 +365,10 @@ export class DesertParticleSystem {
         }
 
         const base = i * 6;
-        // Delicate wind-slanted top -> bottom rain streak proportional to drop length
-        arr[base] = d.x - d.len * 0.09;
+        // Delicate wind-slanted + speed-stretched rain streak
+        arr[base] = d.x - d.len * 0.09 + vx;
         arr[base + 1] = d.y + d.len;
-        arr[base + 2] = d.z - d.len * 0.04;
+        arr[base + 2] = d.z - d.len * 0.04 + vz;
         arr[base + 3] = d.x;
         arr[base + 4] = d.y;
         arr[base + 5] = d.z;
