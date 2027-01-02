@@ -461,7 +461,7 @@ export function applySubsurfaceScattering<T extends THREE.MeshStandardMaterial>(
  * Always positioned at sky infinity along sunDirection (1 draw call, zero FPS overhead).
  */
 export function createCelestialBody(isMoon: boolean, colorHex: string): THREE.Mesh {
-  const size = isMoon ? 165 : 290;
+  const size = isMoon ? 78 : 290;
   const geo = new THREE.PlaneGeometry(size, size);
   const mat = new THREE.ShaderMaterial({
     transparent: true,
@@ -505,16 +505,16 @@ export function createCelestialBody(isMoon: boolean, colorHex: string): THREE.Me
         if (r > 1.0) discard;
 
         if (uIsMoon > 0.5) {
-          // Crisp limb-darkened full moon with subtle lunar maria + cool atmospheric night halo
-          float disc = 1.0 - smoothstep(0.20, 0.225, r);
+          // Soft, small dimmed moon with subtle lunar maria and tight nocturnal halo (no blown-out sky glow)
+          float disc = 1.0 - smoothstep(0.16, 0.20, r);
           float maria = cNoise(p * 11.0 + 3.2) * 0.6 + cNoise(p * 24.0 - 1.7) * 0.4;
-          float limb = clamp(sqrt(max(0.0, 1.0 - (r / 0.225) * (r / 0.225))), 0.0, 1.0);
-          vec3 moonSurf = mix(vec3(0.76, 0.82, 0.90), vec3(1.18, 1.24, 1.32), smoothstep(0.28, 0.72, maria));
-          moonSurf *= mix(0.68, 1.15, limb);
+          float limb = clamp(sqrt(max(0.0, 1.0 - (r / 0.20) * (r / 0.20))), 0.0, 1.0);
+          vec3 moonSurf = mix(vec3(0.56, 0.62, 0.70), vec3(0.84, 0.88, 0.94), smoothstep(0.28, 0.72, maria));
+          moonSurf *= mix(0.65, 1.0, limb);
 
-          float halo = exp(-r * 4.4) * 0.48 + exp(-r * 1.9) * 0.14;
-          vec3 col = moonSurf * disc * 1.35 + uColor * halo;
-          float alpha = clamp(disc + halo * 0.85, 0.0, 1.0) * smoothstep(1.0, 0.82, r);
+          float halo = exp(-r * 6.2) * 0.22 + exp(-r * 2.8) * 0.05;
+          vec3 col = moonSurf * disc * 0.82 + uColor * halo;
+          float alpha = clamp(disc + halo * 0.75, 0.0, 1.0) * smoothstep(1.0, 0.76, r);
           gl_FragColor = vec4(col, alpha);
         } else {
           // Photorealistic HDR Solar Photosphere + Mie scattering corona + delicate optical glint
