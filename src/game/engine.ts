@@ -597,15 +597,15 @@ export class DesertRacingEngine {
   private applyQualityPreset(preset: QualityPreset) {
     if (!this.renderer || !this.sunLight || !this.composer) return;
 
-    // Cap pixel ratio for 60 FPS on laptops (1.0 on Low/Med, 1.5 on High)
-    const maxDpr = preset === 'high' ? 1.5 : 1.0;
+    // Cap pixel ratio for 45-60 FPS on laptops (1.0 on Low/Med, 1.25 on High — -31% fill cost vs 1.5)
+    const maxDpr = preset === 'high' ? 1.25 : 1.0;
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
 
-    // Scale shadow map cost & frustum: 512/22m (Low) / 1024/32m (Med) / 2048/36m (High)
-    const shadowRes = preset === 'low' ? 512 : preset === 'medium' ? 1024 : 2048;
-    const shadowD = preset === 'low' ? 22 : preset === 'medium' ? 32 : 36;
+    // Scale shadow map cost & frustum: 512/22m (Low) / 1024/30m (Med) / 1536/32m (High — -44% shadow fill)
+    const shadowRes = preset === 'low' ? 512 : preset === 'medium' ? 1024 : 1536;
+    const shadowD = preset === 'low' ? 22 : preset === 'medium' ? 30 : 32;
     if (this.sunLight.shadow.mapSize.width !== shadowRes) {
       this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
       this.sunLight.shadow.map?.dispose();
@@ -647,8 +647,8 @@ export class DesertRacingEngine {
     const h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    // Half-resolution bloom on Medium cuts post-processing GPU cost by ~70%
-    const bloomScale = preset === 'high' ? 1.0 : 0.5;
+    // Half-resolution bloom on all presets (visually identical Gaussian blur, -75% bloom GPU cost on High!)
+    const bloomScale = 0.5;
     this.bloomPass.setSize(Math.max(1, Math.floor(w * bloomScale)), Math.max(1, Math.floor(h * bloomScale)));
     this.particles?.setQuality(preset, dpr);
     this.track?.setLightShaftsVisible(preset !== 'low');
@@ -1314,7 +1314,7 @@ export class DesertRacingEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer?.setSize(w, h);
-    const bloomScale = this.quality === 'high' ? 1.0 : 0.5;
+    const bloomScale = 0.5;
     this.bloomPass?.setSize(Math.max(1, Math.floor(w * bloomScale)), Math.max(1, Math.floor(h * bloomScale)));
   };
 
