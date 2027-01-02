@@ -27,6 +27,7 @@ import {
 import { DesertParticleSystem } from './particles';
 import { DesertTireTracks } from './tireTracks';
 import { DesertAudioEngine } from './audio';
+import { SPEED_AND_LENS_CONFIG } from './speedFxConfig';
 import type {
   BestTimeEntry,
   CameraMode,
@@ -42,6 +43,8 @@ import type {
 const STORAGE_KEY = 'wild_and_fast_best_times_v1';
 const QUALITY_STORAGE_KEY = 'wild_and_fast_quality_v1';
 const MOTION_BLUR_STORAGE_KEY = 'wild_and_fast_motion_blur_v1';
+const CAMERA_SHAKE_STORAGE_KEY = 'wild_and_fast_camera_shake_v1';
+const LENS_DROPS_STORAGE_KEY = 'wild_and_fast_lens_drops_v1';
 
 export function loadSavedQuality(): QualityPreset {
   try {
@@ -58,6 +61,26 @@ export function loadSavedMotionBlur(): boolean {
     const saved = localStorage.getItem(MOTION_BLUR_STORAGE_KEY);
     if (saved === 'false') return false;
     if (saved === 'true') return true;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+export function loadSavedCameraShake(): boolean {
+  try {
+    const saved = localStorage.getItem(CAMERA_SHAKE_STORAGE_KEY);
+    if (saved === 'false') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+export function loadSavedLensDrops(): boolean {
+  try {
+    const saved = localStorage.getItem(LENS_DROPS_STORAGE_KEY);
+    if (saved === 'false') return false;
   } catch {
     // ignore storage errors
   }
@@ -114,6 +137,8 @@ export class DesertRacingEngine {
   private sunDirection = DESERT_SUN_DIR.clone();
   private quality: QualityPreset = loadSavedQuality();
   private motionBlurEnabled: boolean = loadSavedMotionBlur();
+  private cameraShakeEnabled: boolean = loadSavedCameraShake();
+  private lensDropsEnabled: boolean = loadSavedLensDrops();
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private hemiLight!: THREE.HemisphereLight;
@@ -595,6 +620,26 @@ export class DesertRacingEngine {
     this.setMotionBlur(!this.motionBlurEnabled);
   }
 
+  public toggleCameraShake() {
+    this.cameraShakeEnabled = !this.cameraShakeEnabled;
+    try {
+      localStorage.setItem(CAMERA_SHAKE_STORAGE_KEY, String(this.cameraShakeEnabled));
+    } catch {
+      // ignore storage errors
+    }
+    this.emitTelemetry();
+  }
+
+  public toggleLensDrops() {
+    this.lensDropsEnabled = !this.lensDropsEnabled;
+    try {
+      localStorage.setItem(LENS_DROPS_STORAGE_KEY, String(this.lensDropsEnabled));
+    } catch {
+      // ignore storage errors
+    }
+    this.emitTelemetry();
+  }
+
   private applyQualityPreset(preset: QualityPreset) {
     if (!this.renderer || !this.sunLight || !this.composer) return;
 
@@ -1072,7 +1117,7 @@ export class DesertRacingEngine {
         }
       }
     }
-    this.particles.update(dt, playerPos);
+    this.particles.update(dt, playerPos, this.player.getLinearVelocity());
 
     // Stamp realistic persistent knobby tire tracks behind all 4 grounded wheels
     if (this.phase === 'racing' && this.player.speedKmh > 6) {
@@ -1152,6 +1197,29 @@ export class DesertRacingEngine {
           exhaustWorld.y * 0.5 + 0.5
         );
       }
+
+      // Drive Effect A (Rain on Camera Lens) & Effect B (Faint Outer-Edge Speed Lines) in same single shader pass
+      const sCfg = SPEED_AND_LENS_CONFIG.speed;
+      const lCfg = SPEED_AND_LENS_CONFIG.lensRain;
+      const speedNorm =
+        this.phase === 'racing'
+          ? THREE.MathUtils.clamp(this.player.speedKmh / sCfg.topSpeedRefKmh, 0, 1)
+          : 0;
+      this.colorGradePass.uniforms.uSpeedNorm.value = speedNorm;
+      const isRainyMap = this.activeMap.weather.ambientMoteMode === 'rain';
+      this.colorGradePass.uniforms.uLensRainStrength.value =
+        isRainyMap && this.lensDropsEnabled ? lCfg.baseStrength : 0.0;
+      this.colorGradePass.uniforms.uLensCenterClear.value = lCfg.centerClearRadius;
+      this.colorGradePass.uniforms.uLensRefraction.value = lCfg.refraction;
+      this.colorGradePass.uniforms.uLensHighlight.value = lCfg.highlight;
+
+      const highSpeedT = THREE.MathUtils.smoothstep(speedNorm, sCfg.speedLinesStartNorm, 1.0);
+      const speedLines =
+        this.phase === 'racing'
+          ? highSpeedT * sCfg.speedLinesMaxOpacity +
+            Math.min(1, this.player.nitroVisual) * sCfg.speedLinesNosBonus
+          : 0;
+      this.colorGradePass.uniforms.uSpeedLinesStrength.value = speedLines;
     }
 
     // Throttled HUD telemetry (25Hz while racing, 2Hz on menu so UI buttons never drop clicks)
@@ -1183,14 +1251,24 @@ export class DesertRacingEngine {
     let desiredPos: THREE.Vector3;
     let desiredTarget: THREE.Vector3;
 
+    const sCfg = SPEED_AND_LENS_CONFIG.speed;
+    const speedNorm =
+      this.phase === 'racing'
+        ? THREE.MathUtils.clamp(this.player.speedKmh / sCfg.topSpeedRefKmh, 0, 1)
+        : 0;
+    const speedEase = speedNorm * speedNorm;
+
     if (this.cameraMode === 'hood') {
       desiredPos = playerPos.clone().addScaledVector(fwd, 0.9).add(new THREE.Vector3(0, 1.38, 0));
       desiredTarget = playerPos.clone().addScaledVector(fwd, 18).add(new THREE.Vector3(0, 1.0, 0));
       this.camPos.copy(desiredPos);
       this.camTarget.copy(desiredTarget);
     } else {
-      const dist = this.cameraMode === 'far' ? 11.2 : 8.2;
-      const height = this.cameraMode === 'far' ? 4.8 : 3.35;
+      // Camera sits slightly lower and lags slightly behind as speed rises
+      const baseDist = this.cameraMode === 'far' ? 11.2 : 8.2;
+      const baseHeight = this.cameraMode === 'far' ? 4.8 : 3.35;
+      const dist = baseDist + speedEase * sCfg.cameraLagPullbackMax;
+      const height = baseHeight - speedEase * sCfg.cameraHeightDropMax;
 
       // Frame-rate independent smooth heading & position follow driven by STEERING_CONFIG
       const flatFwd = fwd.clone().setY(0);
@@ -1210,7 +1288,7 @@ export class DesertRacingEngine {
       desiredTarget = playerPos
         .clone()
         .addScaledVector(this.camForward, 5.5)
-        .add(new THREE.Vector3(0, 1.15, 0));
+        .add(new THREE.Vector3(0, 1.15 - speedEase * 0.14, 0));
       const posAlpha = 1 - Math.exp(-STEERING_CONFIG.cameraPosSmoothRate * dt);
       const targetAlpha = 1 - Math.exp(-STEERING_CONFIG.cameraTargetSmoothRate * dt);
       this.camPos.lerp(desiredPos, posAlpha);
@@ -1218,19 +1296,30 @@ export class DesertRacingEngine {
     }
 
     this.camera.position.copy(this.camPos);
-    if (this.cameraShake > 0.005 && this.phase === 'racing') {
-      const amp = this.cameraShake * (this.cameraMode === 'hood' ? 0.12 : 0.24);
-      const t = this.shaderTime * 42;
-      this.camera.position.x += Math.sin(t * 1.13) * amp;
-      this.camera.position.y += Math.cos(t * 1.47) * amp * 0.85;
+    if (this.cameraShakeEnabled && this.phase === 'racing') {
+      const speedShakeT = THREE.MathUtils.smoothstep(
+        this.player.speedKmh,
+        sCfg.shakeStartKmh,
+        sCfg.topSpeedRefKmh
+      );
+      const speedAmp = speedShakeT * sCfg.shakeMaxAmplitude * (this.cameraMode === 'hood' ? 0.6 : 1.0);
+      const impactAmp = this.cameraShake * (this.cameraMode === 'hood' ? 0.12 : 0.24);
+      const amp = speedAmp + impactAmp;
+      if (amp > 0.001) {
+        const t = this.shaderTime * sCfg.shakeFreq;
+        this.camera.position.x += Math.sin(t * 1.13) * amp;
+        this.camera.position.y += Math.cos(t * 1.47) * amp * 0.85;
+      }
     }
     this.camera.lookAt(this.camTarget);
 
-    // Smooth frame-rate independent dynamic FOV rush with speed + nitro visual envelope & ignition burst punch
-    const nitroFov = Math.min(1.2, this.player.nitroVisual) * 10.0 + this.player.nitroBurst * 2.5;
-    const speedFov = 62 + (this.player.speedKmh / 210) * 13 + nitroFov;
-    const fovAlpha = 1 - Math.exp(-5.5 * dt);
-    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, speedFov, fovAlpha);
+    // Smooth frame-rate independent dynamic FOV: 60 slow -> 78 top speed + short extra NOS kick
+    const baseSpeedFov = THREE.MathUtils.lerp(sCfg.fovSlow, sCfg.fovTopSpeed, speedNorm);
+    const nosFov =
+      Math.min(1, this.player.nitroVisual) * sCfg.nosFovSustain +
+      this.player.nitroBurst * sCfg.nosFovBurstKick;
+    const fovAlpha = 1 - Math.exp(-sCfg.fovSmoothRate * dt);
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, baseSpeedFov + nosFov, fovAlpha);
     this.camera.updateProjectionMatrix();
   }
 
@@ -1312,6 +1401,8 @@ export class DesertRacingEngine {
       cameraMode: this.cameraMode,
       quality: this.quality,
       motionBlurEnabled: this.motionBlurEnabled,
+      cameraShakeEnabled: this.cameraShakeEnabled,
+      lensDropsEnabled: this.lensDropsEnabled,
       fps: Math.round(this.fpsSmoothed),
       muted: this.audio.muted,
       racers,
