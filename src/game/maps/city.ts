@@ -269,8 +269,8 @@ export const CITY_MAP_CONFIG: MapConfig = {
     surfaceZones: buildCityWetZones(),
   },
   sky: {
-    hdriUrl: '/assets/hdri/modern_buildings_night_1k.hdr',
-    backgroundIntensity: 0.26,
+    hdriUrl: '/assets/hdri/kloppenheim_02_puresky_1k.hdr',
+    backgroundIntensity: 0.35,
     fogColor: '#05070c',
     fogDensity: 0.00095,
     envIntensity: { low: 0.28, medium: 0.36, high: 0.41 },
