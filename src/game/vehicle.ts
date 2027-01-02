@@ -293,7 +293,11 @@ export interface CarMeshBundle {
  * spinning/steering extracted GLB wheels, and real animated helical coilover suspension.
  * (+Z is forward, +Y is up, +X is left).
  */
-export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMeshBundle {
+export function buildCarMesh(
+  spec: VehicleSpec,
+  liveryTintHex?: string,
+  withSpotlight = false
+): CarMeshBundle {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -390,21 +394,64 @@ export function buildCarMesh(spec: VehicleSpec, liveryTintHex?: string): CarMesh
   bodyGroup.add(hlL, hlR);
 
   const headlightBeams = new THREE.Group();
-  const beamGeo = trackGeo(new THREE.ConeGeometry(2.3, 14.5, 14, 1, true));
+
+  // Real non-shadow-casting SpotLight illuminating the wet road ahead (player car only for 60 FPS)
+  if (withSpotlight) {
+    const spot = new THREE.SpotLight('#eef6ff', 30.0, 56, Math.PI * 0.25, 0.72, 1.35);
+    spot.castShadow = false;
+    spot.position.set(0, 0.74, halfLen + 0.14);
+    spot.target.position.set(0, -0.45, halfLen + 18.0);
+    headlightBeams.add(spot);
+    headlightBeams.add(spot.target);
+  }
+
+  // Very faint, soft-edged volumetric rain-mist beam (Fresnel edge dissolve + smooth longitudinal fade, zero solid cone edge)
+  const beamGeo = trackGeo(new THREE.CylinderGeometry(0.16, 1.35, 9.5, 16, 1, true));
   beamGeo.rotateX(-Math.PI / 2);
-  beamGeo.translate(0, 0, 7.25);
-  const beamMat = trackMat(new THREE.MeshBasicMaterial({
-    color: '#e0f2fe',
+  beamGeo.translate(0, 0, 4.75);
+  const beamMat = trackMat(new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.12,
-    blending: THREE.AdditiveBlending,
     depthWrite: false,
+    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color('#dceeff') },
+      uIntensity: { value: 0.048 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uIntensity;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vWorldPos;
+      void main() {
+        // vUv.y = 1 near lens, 0 at far tip (CylinderGeometry top->bottom)
+        float distT = 1.0 - vUv.y;
+        float lengthFade = smoothstep(0.0, 0.14, distT) * pow(clamp(1.0 - distT, 0.0, 1.0), 2.4);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float edgeSoft = pow(abs(dot(normalize(vNormalW), V)), 2.8);
+        float alpha = lengthFade * edgeSoft * uIntensity;
+        if (alpha <= 0.001) discard;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
   }));
   for (const side of [-0.68, 0.68]) {
     const beam = new THREE.Mesh(beamGeo, beamMat);
-    beam.position.set(side, 0.56, halfLen + 0.06);
-    beam.rotation.x = 0.07; // Slight downward aim onto wet road
+    beam.position.set(side, 0.56, halfLen + 0.05);
+    beam.rotation.x = 0.065; // Slight downward aim onto wet road
     beam.renderOrder = 3;
     headlightBeams.add(beam);
   }
@@ -922,7 +969,7 @@ export class PlayerVehicle {
   ) {
     this.world = world;
     this.spec = VEHICLE_SPECS[vehicleId];
-    this.meshBundle = buildCarMesh(this.spec);
+    this.meshBundle = buildCarMesh(this.spec, undefined, true);
     scene.add(this.meshBundle.root);
 
     const j = world.jolt;
