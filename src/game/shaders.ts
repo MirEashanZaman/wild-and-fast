@@ -968,64 +968,107 @@ export function createColorGradePass(): ShaderPass {
         return fract(p.x * p.y);
       }
 
-      // Cheap single-layer procedural lens droplet (slides down when slow, streaks outward at speed)
-      vec3 evalLensDropLayer(vec2 uv, float scale, float t, float speedNorm, float seed) {
+      // Transparent sliding water droplet with spherical lens refraction, thin 1-edge crescent
+      // highlight, subtle opposite-edge meniscus shadow, and short fading wet trail.
+      // Returns vec4(refrOffset.xy, thinEdgeHighlight, subtleDarkMeniscus)
+      vec4 evalSlidingLensDrops(vec2 uv, vec2 gridScale, float t, float speedNorm, float seed, bool withTrail) {
         vec2 aspect = vec2(1.77, 1.0);
         vec2 centered = (uv - 0.5) * aspect;
         float r = length(centered);
         vec2 radDir = centered / max(r, 0.001);
 
-        // Blend downward gravity slide (slow) into outward radial streak (fast)
-        vec2 flowDir = normalize(mix(vec2(0.0, -1.0), radDir, smoothstep(0.15, 0.78, speedNorm)));
+        // Mostly downward gravity slide; at high speed, subtly pushed outward near screen edges
+        vec2 flowDir = normalize(mix(vec2(0.0, -1.0), radDir, smoothstep(0.32, 0.92, speedNorm) * 0.55));
         vec2 flowPerp = vec2(-flowDir.y, flowDir.x);
 
-        // Project onto flow-aligned coordinates so droplets elongate naturally along motion
-        float stretch = mix(1.0, 2.8, speedNorm);
-        vec2 p = vec2(dot(centered, flowPerp) * scale, dot(centered, flowDir) * (scale / stretch));
-        p.y -= t * mix(0.55, 2.35, speedNorm) + seed * 7.3;
+        vec2 p = vec2(dot(centered, flowPerp) * gridScale.x, dot(centered, flowDir) * gridScale.y);
+        // Slow organic downward slide (slightly faster at high speed)
+        float slideSpeed = withTrail ? mix(0.22, 0.95, speedNorm) : mix(0.06, 0.48, speedNorm);
+        p.y -= t * slideSpeed + seed * 5.7;
 
         vec2 cell = floor(p);
         vec2 f = fract(p) - 0.5;
         float h = cgHash21(cell + seed * 19.7);
+        float h2 = cgHash21(cell * 1.7 + seed * 31.3 + 7.1);
+        float h3 = cgHash21(cell * 2.3 + seed * 11.9 + 3.4);
 
-        // Spawn more drops as speed rises
-        float spawnChance = mix(0.24, 0.52, speedNorm);
-        if (h > spawnChance) return vec3(0.0);
+        // Sparse drop count: only a few drops at low speed, moderately more at high speed
+        float spawnChance = withTrail ? mix(0.11, 0.34, speedNorm) : mix(0.07, 0.24, speedNorm);
+        if (h > spawnChance) return vec4(0.0);
 
-        float lifePhase = fract(t * (0.28 + h * 0.42) + h * 6.28);
-        float fade = smoothstep(0.0, 0.14, lifePhase) * (1.0 - smoothstep(0.55, 1.0, lifePhase));
+        float lifePhase = fract(t * (0.14 + h2 * 0.22) + h3 * 6.28);
+        float fade = smoothstep(0.0, 0.16, lifePhase) * (1.0 - smoothstep(0.68, 1.0, lifePhase));
 
-        vec2 jitter = vec2(cgHash21(cell + 3.1) - 0.5, cgHash21(cell + 9.4) - 0.5) * 0.42;
-        vec2 d = f - jitter;
-        // Elongated teardrop/streak profile
-        float dropDist = length(vec2(d.x * 1.45, d.y * 0.92));
-        float dropRadius = 0.12 + h * 0.09;
-        float mask = smoothstep(dropRadius, dropRadius * 0.25, dropDist) * fade;
-        // Soft fading trailing streak behind fast drops
-        float trail = smoothstep(0.08, 0.0, abs(d.x)) * smoothstep(-0.45, 0.0, d.y) * smoothstep(0.04, -0.02, d.y) * speedNorm * fade * 0.55;
-        float total = clamp(mask + trail, 0.0, 1.0);
-        return vec3(d * mask, total);
+        // Gentle vertical drop travel & slight horizontal wiggle inside the cell
+        float dropY = withTrail ? (0.22 - lifePhase * 0.54) : ((h2 - 0.5) * 0.38);
+        float wiggle = withTrail ? sin(dropY * 9.0 + h3 * 6.28) * 0.045 : 0.0;
+        vec2 dropCenter = vec2((h3 - 0.5) * 0.42 + wiggle, dropY);
+        vec2 d = f - dropCenter;
+
+        // Mixed sizes: small to medium-large water beads
+        float baseR = withTrail ? mix(0.09, 0.21, h2) : mix(0.06, 0.15, h2);
+        // Slightly teardrop-shaped vertically (elongates a bit more at speed)
+        vec2 scaledD = vec2(d.x * 1.15, d.y * mix(0.88, 0.68, speedNorm));
+        float dist = length(scaledD);
+        float normR = dist / baseR;
+
+        vec2 refr = vec2(0.0);
+        float spec = 0.0;
+        float meniscus = 0.0;
+
+        if (normR < 1.0) {
+          // Transparent convex-lens refraction (bends background smoothly, zero opaque white fill)
+          float dome = smoothstep(1.0, 0.05, normR);
+          vec2 dir = scaledD / max(dist, 0.0001);
+          refr = -dir * dome * (0.55 + 0.45 * normR) * fade;
+
+          // Thin crescent specular highlight strictly on one edge (upper-left rim)
+          float lightSide = smoothstep(0.28, 0.92, dot(dir, normalize(vec2(-0.62, 0.78))));
+          float thinRim = smoothstep(0.66, 0.86, normR) * (1.0 - smoothstep(0.90, 1.0, normR));
+          spec = thinRim * lightSide * fade;
+
+          // Very subtle dark meniscus on opposite rim so clear drop reads cleanly over lit scenes
+          float darkSide = smoothstep(0.18, 0.90, dot(dir, normalize(vec2(0.62, -0.78))));
+          meniscus = thinRim * darkSide * fade * 0.55;
+        }
+
+        // Short tapering transparent wet trail left behind sliding drops (d.y > 0 is behind downward slide)
+        if (withTrail && d.y > 0.0 && d.y < 0.36) {
+          float trailT = d.y / 0.36;
+          float trailW = baseR * 0.48 * (1.0 - trailT * 0.78);
+          float along = abs(d.x);
+          if (along < trailW) {
+            float tMask = smoothstep(trailW, trailW * 0.15, along) * (1.0 - trailT) * smoothstep(0.0, 0.06, d.y) * fade;
+            // Subtle refractive bend + faint edge sheen on trail (completely transparent)
+            refr += vec2(-d.x / max(trailW, 0.001), 0.0) * tMask * 0.32;
+            spec += smoothstep(0.55, 0.95, along / max(trailW, 0.001)) * step(d.x, 0.0) * tMask * 0.24;
+          }
+        }
+
+        return vec4(refr, spec, meniscus);
       }
 
       void main() {
         vec2 sampleUv = vUv;
         float lensDropSpec = 0.0;
+        float lensDropMeniscus = 0.0;
 
-        // Effect A: Cheap procedural Rain on Camera Lens (masked out of center & HUD corners!)
+        // Effect A: Transparent Water Drops on Camera Lens (mostly near screen edges, center & HUD clear)
         if (uLensRainStrength > 0.005) {
-          vec2 cDelta = (vUv - 0.5) * vec2(1.45, 1.0);
+          vec2 cDelta = (vUv - 0.5) * vec2(1.38, 1.0);
           float cRad = length(cDelta);
-          float centerMask = smoothstep(uLensCenterClear, uLensCenterClear + 0.28, cRad);
-          // Keep top-left, top-right, bottom-left, bottom-right HUD panels clean
-          float hudClear = smoothstep(0.04, 0.16, vUv.y) * smoothstep(0.96, 0.84, vUv.y);
+          float centerMask = smoothstep(uLensCenterClear, uLensCenterClear + 0.34, cRad);
+          // Keep top & bottom HUD bands clean
+          float hudClear = smoothstep(0.03, 0.14, vUv.y) * smoothstep(0.97, 0.86, vUv.y);
           float edgeMask = centerMask * hudClear;
 
           if (edgeMask > 0.005) {
-            vec3 d1 = evalLensDropLayer(vUv, 14.0, uTime, uSpeedNorm, 1.0);
-            vec3 d2 = evalLensDropLayer(vUv + vec2(0.37, 0.19), 22.0, uTime * 1.15, uSpeedNorm, 2.0);
-            vec2 refr = (d1.xy + d2.xy * 0.7) * edgeMask * uLensRainStrength;
+            vec4 d1 = evalSlidingLensDrops(vUv, vec2(6.5, 4.2), uTime, uSpeedNorm, 1.0, true);
+            vec4 d2 = evalSlidingLensDrops(vUv + vec2(0.31, 0.17), vec2(11.5, 11.5), uTime * 1.08, uSpeedNorm, 2.0, false);
+            vec2 refr = (d1.xy + d2.xy * 0.65) * edgeMask * uLensRainStrength;
             sampleUv += refr * uLensRefraction;
-            lensDropSpec = clamp((d1.z + d2.z * 0.75) * edgeMask * uLensRainStrength, 0.0, 1.0);
+            lensDropSpec = clamp((d1.z + d2.z * 0.7) * edgeMask * uLensRainStrength, 0.0, 1.0);
+            lensDropMeniscus = clamp((d1.w + d2.w * 0.7) * edgeMask * uLensRainStrength, 0.0, 1.0);
           }
         }
 
@@ -1083,9 +1126,12 @@ export function createColorGradePass(): ShaderPass {
         vec3 gray = vec3(dot(col, vec3(0.2126, 0.7152, 0.0722)));
         col = mix(gray, col, uSaturation);
 
-        // Subtle bright specular rim on camera-lens rain droplets
+        // Thin one-sided specular crescent + subtle opposite-edge meniscus on transparent water drops
+        if (lensDropMeniscus > 0.004) {
+          col *= (1.0 - lensDropMeniscus * 0.26);
+        }
         if (lensDropSpec > 0.004) {
-          col += vec3(0.78, 0.86, 0.96) * lensDropSpec * uLensHighlight;
+          col += vec3(0.84, 0.90, 0.98) * lensDropSpec * uLensHighlight;
         }
 
         // Effect B: Faint outer-edge radial speed lines at very high speed or NOS
