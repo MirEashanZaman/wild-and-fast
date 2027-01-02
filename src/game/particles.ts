@@ -183,35 +183,50 @@ export class DesertParticleSystem {
     this.windMotes.frustumCulled = false;
     scene.add(this.windMotes);
 
-    // 3D elongated wind-slanted rain streaks (single LineSegments draw call)
+    // 3D delicate wind-slanted rain streaks (single LineSegments draw call, vertex-faded tails)
     const rainPositions = new Float32Array(this.rainCount * 2 * 3);
+    const rainColors = new Float32Array(this.rainCount * 2 * 3);
     for (let i = 0; i < this.rainCount; i++) {
+      const speedNorm = Math.random();
       const drop = {
         x: (Math.random() - 0.5) * this.rainBox,
         y: Math.random() * 20 + 0.5,
         z: (Math.random() - 0.5) * this.rainBox,
-        speed: 28 + Math.random() * 12,
-        len: 1.05 + Math.random() * 0.75,
+        speed: 20 + speedNorm * 22,
+        len: 0.32 + speedNorm * 0.52 + Math.random() * 0.14,
       };
       this.rainDrops.push(drop);
       const base = i * 6;
-      rainPositions[base] = drop.x;
+      const slantX = drop.len * 0.09;
+      const slantZ = drop.len * 0.04;
+      rainPositions[base] = drop.x - slantX;
       rainPositions[base + 1] = drop.y + drop.len;
-      rainPositions[base + 2] = drop.z;
-      rainPositions[base + 3] = drop.x + 0.14;
+      rainPositions[base + 2] = drop.z - slantZ;
+      rainPositions[base + 3] = drop.x;
       rainPositions[base + 4] = drop.y;
-      rainPositions[base + 5] = drop.z + 0.06;
+      rainPositions[base + 5] = drop.z;
+
+      // Subtle per-drop brightness variation + faint top tail fading into crisp leading droplet
+      const shade = 0.55 + Math.random() * 0.45;
+      rainColors[base] = 0.32 * shade;
+      rainColors[base + 1] = 0.36 * shade;
+      rainColors[base + 2] = 0.42 * shade;
+      rainColors[base + 3] = 0.85 * shade;
+      rainColors[base + 4] = 0.90 * shade;
+      rainColors[base + 5] = 0.96 * shade;
     }
     const rainGeo = new THREE.BufferGeometry();
     const rainPosAttr = new THREE.BufferAttribute(rainPositions, 3);
     rainPosAttr.setUsage(THREE.DynamicDrawUsage);
     rainGeo.setAttribute('position', rainPosAttr);
+    rainGeo.setAttribute('color', new THREE.BufferAttribute(rainColors, 3));
     const rainMat = new THREE.LineBasicMaterial({
-      color: '#bae6fd',
+      color: '#cbd5e1',
+      vertexColors: true,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.22,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
     this.rainLines.frustumCulled = false;
@@ -248,7 +263,7 @@ export class DesertParticleSystem {
     mat.needsUpdate = true;
 
     const rMat = this.rainLines.material as THREE.LineBasicMaterial;
-    rMat.color.set(weather.ambientMoteColor);
+    rMat.color.set('#cbd5e1');
     rMat.needsUpdate = true;
 
     this.rainLines.visible = this.moteMode === 'rain';
@@ -338,10 +353,10 @@ export class DesertParticleSystem {
         }
 
         const base = i * 6;
-        // Wind-slanted top -> bottom rain streak
-        arr[base] = d.x - 0.14;
+        // Delicate wind-slanted top -> bottom rain streak proportional to drop length
+        arr[base] = d.x - d.len * 0.09;
         arr[base + 1] = d.y + d.len;
-        arr[base + 2] = d.z - 0.06;
+        arr[base + 2] = d.z - d.len * 0.04;
         arr[base + 3] = d.x;
         arr[base + 4] = d.y;
         arr[base + 5] = d.z;
