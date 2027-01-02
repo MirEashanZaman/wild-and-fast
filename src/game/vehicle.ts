@@ -1579,6 +1579,11 @@ export class PlayerVehicle {
     return this.body.GetLinearVelocity().GetY();
   }
 
+  public getLinearVelocity(): THREE.Vector3 {
+    const v = this.body.GetLinearVelocity();
+    return new THREE.Vector3(v.GetX(), v.GetY(), v.GetZ());
+  }
+
   public getForwardVector(): THREE.Vector3 {
     const r = this.body.GetRotation();
     return new THREE.Vector3(0, 0, 1).applyQuaternion(
