@@ -3,6 +3,8 @@ import { AnimatePresence } from 'motion/react';
 import {
   DesertRacingEngine,
   loadBestTimes,
+  loadSavedCameraShake,
+  loadSavedLensDrops,
   loadSavedMotionBlur,
   loadSavedQuality,
   type LoadProgressState,
@@ -49,6 +51,8 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   cameraMode: 'chase',
   quality: loadSavedQuality(),
   motionBlurEnabled: loadSavedMotionBlur(),
+  cameraShakeEnabled: loadSavedCameraShake(),
+  lensDropsEnabled: loadSavedLensDrops(),
   fps: 60,
   muted: false,
   racers: [],
@@ -228,6 +232,8 @@ export function App() {
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onCycleQuality={() => engineRef.current?.cycleQuality()}
           onToggleMotionBlur={() => engineRef.current?.toggleMotionBlur()}
+          onToggleCameraShake={() => engineRef.current?.toggleCameraShake()}
+          onToggleLensDrops={() => engineRef.current?.toggleLensDrops()}
           onResetVehicle={() => engineRef.current?.resetVehicleOnTrack()}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onTogglePause={() => engineRef.current?.togglePause()}
