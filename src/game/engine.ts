@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { initJolt, JoltPhysicsWorld } from './physics';
-import { createAlpineSkyDome, createDesertSkyDome } from './textures';
+import { createAlpineSkyDome, createDesertSkyDome, createNightCitySkyDome } from './textures';
 import { disposeKTX2Loader, initKTX2Loader } from './ktx2';
 import {
   createCelestialBody,
@@ -371,7 +371,12 @@ export class DesertRacingEngine {
 
     // 2. Apply Sky, Fog & Lighting from MapConfig
     this.scene.fog = new THREE.FogExp2(mapCfg.sky.fogColor, mapCfg.sky.fogDensity);
-    this.fallbackSkyDome = mapCfg.id === 'snow' ? createAlpineSkyDome() : createDesertSkyDome();
+    this.fallbackSkyDome =
+      mapCfg.id === 'snow'
+        ? createAlpineSkyDome()
+        : mapCfg.id === 'city'
+          ? createNightCitySkyDome()
+          : createDesertSkyDome();
     this.scene.add(this.fallbackSkyDome);
 
     // Realistic HDR Sun (Desert / Snow / Rural) or Full Moon (City) positioned along sunDirection
