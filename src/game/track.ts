@@ -361,8 +361,8 @@ export function buildTrack(
   const setActiveCheckpoint = (idx: number) => {
     for (const cp of checkpoints) {
       if (cp.index === idx) {
-        cp.ringMat.color.set(activeRingHex).multiplyScalar(1.75);
-        cp.ringMat.opacity = 0.95;
+        cp.ringMat.color.set(activeRingHex).multiplyScalar(1.35);
+        cp.ringMat.opacity = 0.92;
         cp.gateMesh.visible = true;
       } else {
         cp.ringMat.color.set(inactiveRingHex);
@@ -642,7 +642,7 @@ function buildStartGantry(
     map: bannerTex,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap: bannerTex,
-    emissiveIntensity: 0.42,
+    emissiveIntensity: 0.14,
     roughness: 0.4,
   }));
   const banner = new THREE.Mesh(bannerGeo, bannerMat);
@@ -735,7 +735,7 @@ function buildCheckpointGate(
       map: bannerTex,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: bannerTex,
-      emissiveIntensity: 0.38,
+      emissiveIntensity: 0.14,
       roughness: 0.42,
       metalness: 0.15,
     }));
