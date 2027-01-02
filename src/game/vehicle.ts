@@ -364,14 +364,14 @@ export function buildCarMesh(
   contactShadow.renderOrder = 1;
   root.add(contactShadow);
 
-  // AAA Neon Underglow halo beneath the chassis (tinted to each car's accent color, active on Night City!)
-  const underglowGeo = trackGeo(new THREE.PlaneGeometry(3.8, 6.2));
+  // Subtle under-chassis LED bounce on wet asphalt (low non-bloom intensity, tucked under rocker panels)
+  const underglowGeo = trackGeo(new THREE.PlaneGeometry(2.6, 4.7));
   underglowGeo.rotateX(-Math.PI / 2);
   const underglowMat = trackMat(new THREE.MeshBasicMaterial({
     map: getWarmGlowTexture(),
-    color: new THREE.Color(spec.accentColor).multiplyScalar(1.65),
+    color: new THREE.Color(spec.accentColor).multiplyScalar(0.55),
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.16,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,
