@@ -969,9 +969,9 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     lightShafts.push(shaft);
   }
 
-  // 6. Urban Boulevard Ornamental Trees with Nocturnal Backlit Subsurface Scattering & Shadow Wrap
+  // 6. Urban Boulevard Ornamental Trees with Nocturnal Backlit SSS (14 well-spaced trees = -207k tris!)
   const boulevardTreeMats: THREE.Matrix4[] = [];
-  const treeSamples = 28;
+  const treeSamples = 14;
   for (let i = 0; i < treeSamples; i++) {
     const t = (i + 0.35) / treeSamples;
     const pt = curve.getPointAt(t);
@@ -1007,15 +1007,29 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     );
   }
 
+  let planarEnabled = true;
+  const BASIN_REFLECT_DIST_SQ = 125 * 125;
+
   return {
     lightShafts,
     setPlanarReflectionsEnabled: (enabled: boolean) => {
+      planarEnabled = enabled;
       basinReflector.visible = enabled;
       basinFallback.visible = !enabled;
     },
-    updateShaders: (timeSec: number) => {
+    updateShaders: (timeSec: number, cameraPos?: THREE.Vector3) => {
       basinCausticsMat.uniforms.uTime.value = timeSec;
       shaftMat.uniforms.uTime.value = timeSec;
+      // Proximity-gate the expensive second-pass Reflector mirror so it only renders when near the harbor basin
+      if (cameraPos) {
+        const dx = cameraPos.x - basinX;
+        const dz = cameraPos.z - basinZ;
+        const showMirror = planarEnabled && dx * dx + dz * dz < BASIN_REFLECT_DIST_SQ;
+        if (basinReflector.visible !== showMirror) {
+          basinReflector.visible = showMirror;
+          basinFallback.visible = !showMirror;
+        }
+      }
     },
     dispose: () => {
       disposed = true;
