@@ -100,6 +100,27 @@ function createCityRoadEmissiveMap(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Soft radial warm sodium-vapor streetlight pool decal texture (zero real lights, 1 instanced draw call!) */
+function createStreetlightPoolTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
+  grad.addColorStop(0.0, 'rgba(255, 212, 152, 0.92)');
+  grad.addColorStop(0.32, 'rgba(255, 184, 108, 0.48)');
+  grad.addColorStop(0.68, 'rgba(235, 155, 80, 0.14)');
+  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** Tiled urban concrete sidewalk texture with expansion joints */
 function createSidewalkTileTexture(): THREE.CanvasTexture {
   const size = 256;
@@ -148,7 +169,7 @@ function createPhotoscannedCityTerrainMaterial(): {
   dispose: () => void;
 } {
   const mat = new THREE.MeshStandardMaterial({
-    color: '#667385',
+    color: '#6e7b8e',
     normalScale: new THREE.Vector2(1.25, 1.25),
     roughness: 0.82,
     aoMapIntensity: 0.85,
@@ -181,13 +202,13 @@ function createPhotoscannedCityRoadMaterial(): {
 } {
   const emissiveMap = createCityRoadEmissiveMap();
   const mat = new THREE.MeshStandardMaterial({
-    color: '#323842',
+    color: '#282e38',
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughness: 0.72,
     aoMapIntensity: 0.88,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.30,
     metalness: 0.14,
     envMapIntensity: 2.2,
     polygonOffset: true,
@@ -330,7 +351,7 @@ export const CITY_MAP_CONFIG: MapConfig = {
     hemiIntensity: 0.21,
     sunColor: '#cbd5e1',
     sunIntensity: 0.62,
-    exposure: 0.70,
+    exposure: 0.76,
     enableLightShafts: true,
     colorGrade: {
       exposure: 0.90,
@@ -761,9 +782,10 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     color: new THREE.Color('#f43f5e').multiplyScalar(1.25),
   }));
 
-  // 2. Concrete Jersey Barriers + Glowing Streetlamps & Neon Roadside Ribbons (strictly outside offTrackRadius!)
+  // 2. Concrete Jersey Barriers + Glowing Streetlamps & Warm Road Light Pool Decals
   const barrierMats: THREE.Matrix4[] = [];
   const poleMats: THREE.Matrix4[] = [];
+  const lightPoolMats: THREE.Matrix4[] = [];
 
   const pushBarrierClear = (x: number, z: number, halfW: number) => {
     let cx = x;
@@ -802,6 +824,14 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
       dummy.updateMatrix();
       poleMats.push(dummy.matrix.clone());
       ctx.addCylinderCollider(lp.x, ly + 4.5, lp.z, 4.5, 0.36, 'barrier');
+
+      // Fake warm sodium-vapor streetlight pool decal cast onto the wet road (zero real lights!)
+      const poolPos = pt.clone().addScaledVector(right, side * (roadHalfWidth * 0.62));
+      dummy.position.set(poolPos.x, pt.y + 0.09, poolPos.z);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.scale.set(11.5, 11.5, 1);
+      dummy.updateMatrix();
+      lightPoolMats.push(dummy.matrix.clone());
 
       // Thin modern roadside LED guide strip mounted subtly near streetlamp base
       dummy.position.set(lp.x, ly + 1.6, lp.z);
@@ -862,6 +892,27 @@ function buildCityScenery(ctx: MapSceneryContext): MapSceneryResult {
     magentaNeonMats.forEach((m, idx) => inst.setMatrixAt(idx, m));
     inst.instanceMatrix.needsUpdate = true;
     group.add(inst);
+  }
+  // Instanced warm streetlight pools on the road (1 draw call, zero real lights!)
+  if (lightPoolMats.length > 0) {
+    const poolGeo = own(new THREE.PlaneGeometry(1, 1));
+    const poolTex = own(createStreetlightPoolTexture());
+    const poolMat = own(new THREE.MeshBasicMaterial({
+      map: poolTex,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    }));
+    const poolInst = new THREE.InstancedMesh(poolGeo, poolMat, lightPoolMats.length);
+    poolInst.frustumCulled = false;
+    poolInst.renderOrder = 1;
+    lightPoolMats.forEach((m, idx) => poolInst.setMatrixAt(idx, m));
+    poolInst.instanceMatrix.needsUpdate = true;
+    group.add(poolInst);
   }
   // Realistic instanced Cast-Iron Street Lamps (Poly Haven CC0, Meshopt + WebP)
   if (poleMats.length > 0) {
