@@ -402,14 +402,19 @@ export class DesertRacingEngine {
         : mapCfg.id === 'city'
           ? createNightCitySkyDome()
           : createDesertSkyDome();
+    this.fallbackSkyDome.renderOrder = -2;
     this.scene.add(this.fallbackSkyDome);
 
-    // Realistic HDR Sun for daytime maps (Desert / Snow / Rural); City HDRI already has 1 real moon (avoid duplicate glow!)
+    // Realistic HDR Sun for daytime maps; soft, small moon for night city (replaces huge HDRI sky glow)
     const isNightMap = mapCfg.id === 'city';
-    if (!isNightMap) {
-      this.celestialMesh = createCelestialBody(false, mapCfg.lighting.sunColor);
-      this.scene.add(this.celestialMesh);
+    if (isNightMap) {
+      this.sunDirection.set(0.22, 0.19, -0.96).normalize();
     }
+    this.celestialMesh = createCelestialBody(
+      isNightMap,
+      isNightMap ? '#9ab0c8' : mapCfg.lighting.sunColor
+    );
+    this.scene.add(this.celestialMesh);
 
     const fallbackHdri = createDesertHDRIEnvironment(this.renderer);
     this.scene.environment = fallbackHdri.envMap;
@@ -454,18 +459,24 @@ export class DesertRacingEngine {
           }
           this.disposeHDRI?.();
           this.disposeHDRI = loaded.dispose;
-          this.scene.background = loaded.background;
-          this.scene.backgroundBlurriness = 0.0;
-          this.scene.backgroundIntensity = mapCfg.sky.backgroundIntensity;
           this.scene.environment = loaded.envMap;
           this.scene.environmentIntensity = mapCfg.sky.envIntensity[this.quality];
           this.sunDirection.copy(loaded.sunDirection);
           this.track?.setLightShaftsSunDirection(this.sunDirection);
-          if (this.fallbackSkyDome) {
-            this.scene.remove(this.fallbackSkyDome);
-            this.fallbackSkyDome.geometry.dispose();
-            (this.fallbackSkyDome.material as THREE.Material).dispose();
-            this.fallbackSkyDome = null;
+          // On night city, keep the clean dark night sky dome + soft small moon instead of the huge HDRI sky glow
+          if (mapCfg.id !== 'city') {
+            this.scene.background = loaded.background;
+            this.scene.backgroundBlurriness = 0.0;
+            this.scene.backgroundIntensity = mapCfg.sky.backgroundIntensity;
+            if (this.fallbackSkyDome) {
+              this.scene.remove(this.fallbackSkyDome);
+              this.fallbackSkyDome.geometry.dispose();
+              (this.fallbackSkyDome.material as THREE.Material).dispose();
+              this.fallbackSkyDome = null;
+            }
+          } else {
+            // Place the soft small moon cleanly in the open night sky above the skyline
+            this.sunDirection.set(0.22, 0.19, -0.96).normalize();
           }
         })
         .catch(() => {
@@ -643,15 +654,14 @@ export class DesertRacingEngine {
   private applyQualityPreset(preset: QualityPreset) {
     if (!this.renderer || !this.sunLight || !this.composer) return;
 
-    // Cap pixel ratio for 45-60 FPS on laptops (1.0 on Low/Med, 1.25 on High — -31% fill cost vs 1.5)
-    const maxDpr = preset === 'high' ? 1.25 : 1.0;
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    // Cap pixel ratio at 1.0 (native viewport resolution, avoids +56% overdraw across post passes)
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.0);
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
 
-    // Scale shadow map cost & frustum: 512/22m (Low) / 1024/30m (Med) / 1536/32m (High — -44% shadow fill)
-    const shadowRes = preset === 'low' ? 512 : preset === 'medium' ? 1024 : 1536;
-    const shadowD = preset === 'low' ? 22 : preset === 'medium' ? 30 : 32;
+    // Tight shadow map & frustum: 512/22m (Low) / 1024/26m (Med & High — sharper texel density & -56% fill cost)
+    const shadowRes = preset === 'low' ? 512 : 1024;
+    const shadowD = preset === 'low' ? 22 : 26;
     if (this.sunLight.shadow.mapSize.width !== shadowRes) {
       this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
       this.sunLight.shadow.map?.dispose();
@@ -664,9 +674,10 @@ export class DesertRacingEngine {
       this.sunLight.shadow.camera.bottom = -shadowD;
       this.sunLight.shadow.camera.updateProjectionMatrix();
     }
-    this.sunLight.shadow.radius = preset === 'low' ? 1.5 : preset === 'medium' ? 2.2 : 3.2;
+    this.sunLight.shadow.radius = preset === 'low' ? 1.5 : preset === 'medium' ? 2.0 : 2.4;
+    const isNight = this.activeMap.id === 'city';
     for (const ai of this.aiRacers) {
-      ai.setCastShadow(preset !== 'low');
+      ai.setCastShadow(preset !== 'low' && !isNight);
     }
 
     this.bloomPass.enabled = preset !== 'low';
@@ -680,7 +691,6 @@ export class DesertRacingEngine {
     this.colorGradePass.enabled = preset !== 'low';
     this.colorGradePass.uniforms.uHeatStrength.value =
       this.activeMap.lighting.colorGrade.heatStrength[preset];
-    const isNight = this.activeMap.id === 'city';
     this.colorGradePass.uniforms.uVolumetricFogStrength.value =
       preset === 'low' || isNight
         ? 0.0
@@ -693,8 +703,8 @@ export class DesertRacingEngine {
     const h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    // Half-resolution bloom on all presets (visually identical Gaussian blur, -75% bloom GPU cost on High!)
-    const bloomScale = 0.5;
+    // Quarter-resolution bloom (visually identical soft Gaussian glow, -75% bloom GPU fill cost vs half-res!)
+    const bloomScale = 0.25;
     this.bloomPass.setSize(Math.max(1, Math.floor(w * bloomScale)), Math.max(1, Math.floor(h * bloomScale)));
     this.particles?.setQuality(preset, dpr);
     this.track?.setLightShaftsVisible(preset !== 'low');
@@ -768,7 +778,7 @@ export class DesertRacingEngine {
           liveryColor
         );
         ai.setHeadlightsEnabled(isNightMap);
-        ai.setCastShadow(this.quality !== 'low');
+        ai.setCastShadow(this.quality !== 'low' && this.activeMap.id !== 'city');
         this.aiRacers.push(ai);
       });
     }
