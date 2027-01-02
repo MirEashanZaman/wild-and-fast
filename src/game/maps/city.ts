@@ -167,9 +167,9 @@ function createPhotoscannedCityTerrainMaterial(): {
   material: THREE.MeshStandardMaterial;
   dispose: () => void;
 } {
-  // Matte dry concrete/pavement outside the track — zero mirror-like shine, clearly distinct from wet asphalt!
+  // Matte dry concrete/pavement outside the track — lighter warm stone-gray, distinct from cool dark-gray asphalt
   const mat = new THREE.MeshStandardMaterial({
-    color: '#6b7585',
+    color: '#8a8f94',
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughness: 0.96,
     aoMapIntensity: 0.85,
@@ -199,7 +199,7 @@ function createPhotoscannedCityRoadMaterial(): {
   dispose: () => void;
 } {
   const mat = new THREE.MeshStandardMaterial({
-    color: '#3b4352',
+    color: '#545e6e',
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughness: 0.72,
     aoMapIntensity: 0.88,
@@ -339,11 +339,11 @@ export const CITY_MAP_CONFIG: MapConfig = {
     envIntensity: { low: 0.28, medium: 0.36, high: 0.41 },
   },
   lighting: {
-    hemiSky: '#5c6d82',
-    hemiGround: '#181e28',
-    hemiIntensity: 0.30,
+    hemiSky: '#6e8199',
+    hemiGround: '#27303d',
+    hemiIntensity: 0.48,
     sunColor: '#cbd5e1',
-    sunIntensity: 0.78,
+    sunIntensity: 0.84,
     exposure: 0.76,
     enableLightShafts: true,
     colorGrade: {
