@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createGLTFLoader } from './ktx2';
 import type JoltTypes from 'jolt-physics';
-import { LAYER_MOVING, type JoltPhysicsWorld } from './physics';
+import { LAYER_MOVING, LAYER_WHEEL_CAST, type JoltPhysicsWorld } from './physics';
 import { VEHICLE_SPECS, type VehicleId, type VehicleSpec } from './types';
 import type { DesertTrack } from './track';
 import { applyFresnelEffect, createNitroFlameMaterial } from './shaders';
@@ -384,23 +384,23 @@ export function buildCarMesh(
   neonUnderglow.visible = false;
   root.add(neonUnderglow);
 
-  // Subtle HDR brake-light & headlight emissive lenses + additive volumetric night headlight cones
+  // Sleek recessed LED headlight & taillight lenses (shaped cleanly to the car, not floating blocks)
   const halfLen = targetLength * 0.48;
-  const hlGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.14, 0.08));
+  const hlGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.06, 0.04));
   const hlL = new THREE.Mesh(hlGeo, headlightMat);
-  hlL.position.set(0.68, 0.62, halfLen);
+  hlL.position.set(0.64, 0.60, halfLen * 0.97);
   const hlR = hlL.clone();
-  hlR.position.x = -0.68;
+  hlR.position.x = -0.64;
   bodyGroup.add(hlL, hlR);
 
   const headlightBeams = new THREE.Group();
 
   // Real non-shadow-casting SpotLight illuminating the wet road ahead (player car only for 60 FPS)
   if (withSpotlight) {
-    const spot = new THREE.SpotLight('#eef6ff', 30.0, 56, Math.PI * 0.25, 0.72, 1.35);
+    const spot = new THREE.SpotLight('#eef6ff', 44.0, 62, Math.PI * 0.29, 0.80, 1.30);
     spot.castShadow = false;
-    spot.position.set(0, 0.74, halfLen + 0.14);
-    spot.target.position.set(0, -0.45, halfLen + 18.0);
+    spot.position.set(0, 0.76, halfLen + 0.14);
+    spot.target.position.set(0, -0.50, halfLen + 19.0);
     headlightBeams.add(spot);
     headlightBeams.add(spot.target);
   }
@@ -458,11 +458,11 @@ export function buildCarMesh(
   headlightBeams.visible = false;
   bodyGroup.add(headlightBeams);
 
-  const blGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.14, 0.08));
+  const blGeo = trackGeo(new THREE.BoxGeometry(0.22, 0.05, 0.04));
   const blL = new THREE.Mesh(blGeo, brakeLights);
-  blL.position.set(0.72, 0.68, -halfLen);
+  blL.position.set(0.64, 0.64, -halfLen * 0.96);
   const blR = blL.clone();
-  blR.position.x = -0.72;
+  blR.position.x = -0.64;
   bodyGroup.add(blL, blR);
 
   // Twin chrome exhausts & procedural flickering nitro flames (blue-white core + orange tips, additive blending)
@@ -695,9 +695,16 @@ export function buildCarMesh(
               srcMat.envMapIntensity = 0.65;
             }
           } else {
-            // Preserve each realistic car GLB's original PBR paint, decals, chrome & glass
+            // Preserve each realistic car GLB's original PBR paint, decals, chrome & glass,
+            // with brighter IBL reflections & subtle silver rim sheen so dark paint pops at night
             const clonedMat = trackMat(srcMat.clone());
-            clonedMat.envMapIntensity = Math.max(clonedMat.envMapIntensity ?? 0.75, 0.85);
+            const isTireOrMatte = /tire|tyre|rubber|interior|seat|dash/i.test(mName);
+            clonedMat.envMapIntensity = isTireOrMatte
+              ? Math.max(clonedMat.envMapIntensity ?? 0.5, 0.55)
+              : Math.max(clonedMat.envMapIntensity ?? 1.0, 1.55);
+            if (!isTireOrMatte && !clonedMat.transparent) {
+              applyFresnelEffect(clonedMat, '#cbd5e1', 3.4, 0.34);
+            }
             mesh.material = clonedMat;
           }
         }
@@ -1002,8 +1009,8 @@ export class PlayerVehicle {
     bodySettings.mMassPropertiesOverride.mMass = this.spec.mass;
     bodySettings.mLinearDamping = 0.06;
     bodySettings.mAngularDamping = 0.45;
-    bodySettings.mFriction = 0.35;
-    bodySettings.mRestitution = 0.22;
+    bodySettings.mFriction = 0.30;
+    bodySettings.mRestitution = 0.03;
     bodySettings.mMotionQuality = j.EMotionQuality_LinearCast; // CCD prevents tunneling at nitro speed!
     bodySettings.mEnhancedInternalEdgeRemoval = true;
     bodySettings.mAllowSleeping = false;
@@ -1139,7 +1146,8 @@ export class PlayerVehicle {
     vehicleSettings.mAntiRollBars.push_back(rearBar);
 
     this.constraint = new j.VehicleConstraint(this.body, vehicleSettings);
-    const collisionTester = new j.VehicleCollisionTesterCastCylinder(LAYER_MOVING, 0.05);
+    // Use LAYER_WHEEL_CAST so wheel suspension casts ONLY hit terrain/road, NEVER props, gates, or cars!
+    const collisionTester = new j.VehicleCollisionTesterCastCylinder(LAYER_WHEEL_CAST, 0.05);
     this.constraint.SetVehicleCollisionTester(collisionTester);
     this.controller = j.castObject(this.constraint.GetController(), j.WheeledVehicleController);
 
@@ -1418,15 +1426,16 @@ export class PlayerVehicle {
       j.destroy(torque);
     }
 
-    // Prevent extreme high-speed car-to-car impacts from launching or flipping the player
+    // Prevent collisions or bumps from EVER launching the car upward (deflect sideways only!)
     const postVel = this.body.GetLinearVelocity();
-    if (postVel.GetY() > 5.5) {
-      const clampedV = new j.Vec3(postVel.GetX(), 5.5, postVel.GetZ());
+    const maxUpVel = this.groundedWheels >= 2 ? 0.65 : 1.65;
+    if (postVel.GetY() > maxUpVel) {
+      const clampedV = new j.Vec3(postVel.GetX(), maxUpVel, postVel.GetZ());
       bi.SetLinearVelocity(this.bodyId, clampedV);
       j.destroy(clampedV);
     }
     const postAng = this.body.GetAngularVelocity();
-    const maxPitchRoll = 1.65;
+    const maxPitchRoll = 1.15;
     if (Math.abs(postAng.GetX()) > maxPitchRoll || Math.abs(postAng.GetZ()) > maxPitchRoll) {
       const clampedA = new j.Vec3(
         THREE.MathUtils.clamp(postAng.GetX(), -maxPitchRoll, maxPitchRoll),
@@ -1558,6 +1567,10 @@ export class PlayerVehicle {
   public getPosition(): THREE.Vector3 {
     const p = this.body.GetPosition();
     return new THREE.Vector3(p.GetX(), p.GetY(), p.GetZ());
+  }
+
+  public getVerticalVelocity(): number {
+    return this.body.GetLinearVelocity().GetY();
   }
 
   public getForwardVector(): THREE.Vector3 {
